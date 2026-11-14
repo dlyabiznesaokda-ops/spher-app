@@ -91,7 +91,7 @@
     <string name="WidgetShortcuts">Atalhos</string>
     <string name="WidgetLoggedOff">A conta foi removida.</string>
     <!--notification-->
-    <string name="NotificationMessageGiftCode">%1$s te enviou um Código de Presente de %2$s de Telegram Premium</string>
+    <string name="NotificationMessageGiftCode">%1$s te enviou um Código de Presente de %2$s de Spher-премиум</string>
     <string name="NotificationMessageGiveaway">%1$s te enviou um sorteio de %2$sx assinaturas do Premium de \n%3$sm</string>
     <string name="NotificationMessageChannelGiveaway">%1$s postou um sorteio de %2$s assinaturas do Premium de %3$s meses</string>
     <string name="NotificationMessageChatGiveaway">%1$s enviou um sorteio de %3$sx assinaturas Premium de %4$sm no grupo %2$s</string>

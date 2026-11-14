@@ -127,7 +127,7 @@
     <string name="ExternalFolderInfo">Blader door je externe opslag</string>
     <string name="SearchMusic">Zoek muziek</string>
     <!--notification-->
-    <string name="NotificationMessageGiftCode">%1$s heeft je een cadeaucode voor %2$s Telegram Premium gestuurd</string>
+    <string name="NotificationMessageGiftCode">%1$s heeft je een cadeaucode voor %2$s Spher-премиум gestuurd</string>
     <string name="NotificationMessageGiveaway">%1$s heeft je een winactie voor %2$s premium-abonnementen van %3$s maanden gestuurd</string>
     <string name="NotificationMessageChannelGiveaway">%1$s is een winactie voor %2$s premium-abonnementen van %3$s maanden gestart</string>
     <string name="NotificationMessageChatGiveaway">%1$s heeft een winactie voor %3$s premium-abonnementen van %4$s maanden naar de groep %2$s gestuurd</string>
