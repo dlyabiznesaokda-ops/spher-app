@@ -14,10 +14,12 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
       - name: Build Only Main Phone APK
-        run: chmod +x gradlew && ./gradlew :TMessagesProj_App:assembleAfatDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon --max-workers=2
+        run: |
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon --max-workers=2
+          find . -name "*.apk"
       - name: Upload APK
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Spher-Messenger-APK
-          path: TMessagesProj_App/build/outputs/apk/**/*.apk
+          path: "**/*.apk"
