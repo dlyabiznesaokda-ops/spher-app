@@ -16,7 +16,7 @@ jobs:
       - name: Build Only Main Phone APK
         run: |
           chmod +x gradlew
-          ./gradlew :TMessagesProj_App:assembleAfatDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon -x processAfatDebugGoogleServices -x processDebugGoogleServices --max-workers=2 --stacktrace
+          ./gradlew :TMessagesProj_App:assembleAfatDebug -Pandroid.injected.build.abi=arm64-v8a --no-daemon --max-workers=2 --stacktrace
           find . -name "*.apk"
       - name: Upload APK
         uses: actions/upload-artifact@v4
