@@ -234,7 +234,7 @@ android {
         }
     }
 
-    namespace 'com.spher.messenger'
+    namespace 'org.telegram.messenger'
 }
 
 
