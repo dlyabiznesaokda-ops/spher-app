@@ -6,23 +6,29 @@ const app = express();
 app.use(express.json());
 app.use(cors());
 
-// Параметры подключения к твоему MySQL на Aiven
-const dbConfig = {
-    host: process.env.DB_HOST || 'mysql-a4e6c33-dlyabiznesaokda-0d90.h.aivencloud.com',
-    user: process.env.DB_USER || 'avnadmin',
-    password: process.env.DB_PASSWORD, // Будет браться из настроек Render
-    database: process.env.DB_NAME || 'defaultdb',
-    port: process.env.DB_PORT || 21198,
-    ssl: { rejectUnauthorized: false }
-};
-
+// Подключение через DATABASE_URL с Render или дефолтные параметры
 let pool;
 async function initDb() {
     try {
-        pool = mysql.createPool(dbConfig);
+        if (process.env.DATABASE_URL) {
+            pool = mysql.createPool({
+                uri: process.env.DATABASE_URL,
+                ssl: { rejectUnauthorized: false }
+            });
+        } else {
+            pool = mysql.createPool({
+                host: process.env.DB_HOST || 'mysql-a4e6c33-dlyabiznesaokda-0d90.h.aivencloud.com',
+                user: process.env.DB_USER || 'avnadmin',
+                password: process.env.DB_PASSWORD,
+                database: process.env.DB_NAME || 'defaultdb',
+                port: process.env.DB_PORT || 21198,
+                ssl: { rejectUnauthorized: false }
+            });
+        }
+
         console.log("Connected to Aiven MySQL database!");
 
-        // Автоматически создаем таблицу при запуске сервера, если её еще нет
+        // Автоматически создаем таблицу для значков и статусов, если её еще нет
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_users (
                 user_id BIGINT PRIMARY KEY,
