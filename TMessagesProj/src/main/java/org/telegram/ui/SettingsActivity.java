@@ -634,7 +634,7 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         }
     }
 
-    private ArrayList<Integer> accountNumbers = new ArrayList<>();
+ private ArrayList<Integer> accountNumbers = new ArrayList<>();
     private void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
         if (searchItem.isSearchFieldVisible2()) {
             items.add(UItem.asSpace(ActionBar.getCurrentActionBarHeight()));
@@ -726,6 +726,17 @@ public class SettingsActivity extends BaseFragment implements NotificationCenter
         items.add(SettingCell.Factory.of(9, IconBackgroundColors.ORANGE_DEEP.top, IconBackgroundColors.ORANGE_DEEP.bottom, R.drawable.settings_power, getString(R.string.SettingsPowerSaving), getString(R.string.SettingsPowerSavingInfo)));
         items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
 
+        // === ДОБАВЛЯЕМ ПУНКТ АДМИН-ПАНЕЛИ SFER СТИЛЬНО И КРАСИВО ===
+        items.add(SettingCell.Factory.of(1001, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.msg_permissions, "Админ-панель Spher", "Управление значками, статусами и ботом"));
+
+        // Другие пункты настроек...
+        items.add(SettingCell.Factory.of(10, IconBackgroundColors.PURPLE.top, IconBackgroundColors.PURPLE.bottom, R.drawable.settings_language, getString(R.string.SettingsLanguage), LocaleController.getCurrentLanguageName()));
+
+        // === ПУНКТ АДМИН-ПАНЕЛИ SPHER С МГНОВЕННЫМ ОТКРЫТИЕМ ПО КЛИКУ ===
+        items.add(SettingCell.Factory.of(1001, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom, R.drawable.msg_permissions, "Админ-панель Spher", "Управление значками, статусами и ботом").setClickCallback(v -> {
+            Browser.openUrl(getContext(), "https://spher-backend.onrender.com/admin");
+        }));
+        
         items.add(UItem.asShadow(null));
         if (!walletAbove && getMessagesController().config.walletAvailable.get()) {
             final GramWallet wallet = GramWallet.getInstance(currentAccount);
