@@ -17,8 +17,8 @@ import java.util.Objects;
 public class BuildVars {
 
     // === КОНФИГУРАЦИЯ СЕТИ ДЛЯ SPHER ===
-    public static boolean DEBUG_VERSION = true;
-    public static String APP_SERVER_ADDRESS = "://onrender.com";
+    public static boolean DEBUG_VERSION = false;
+    public static String APP_SERVER_ADDRESS = "spher-backend.onrender.com";
     public static int APP_SERVER_PORT = 443;
 
     public static boolean LOGS_ENABLED = true;
