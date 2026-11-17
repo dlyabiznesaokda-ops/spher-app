@@ -2143,10 +2143,12 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return false;
             }
             SpherApi.getUserData(userId, new SpherApi.UserDataCallback() {
-    @Override
-    public void onSuccess(SpherUserData data) {
-        spherUserData = data;
+   public void onSuccess(SpherUserData data) {
+    spherUserData = data;
+    if (nameTextView[0] != null) {
+        updateProfileData(false);
     }
+}
 
     @Override
     public void onError(String error) {
@@ -11469,6 +11471,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                 }
             }
+            if (spherUserData != null && spherUserData.customStatus != null && !spherUserData.customStatus.isEmpty()) {
+    newString2 = spherUserData.customStatus;
+}
             hasCustomPhoto = user.photo != null && user.photo.personal;
             try {
                 newString = Emoji.replaceEmoji(newString, nameTextView[1].getPaint().getFontMetricsInt(), false);
