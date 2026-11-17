@@ -163,6 +163,8 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.SvgHelper;
+import org.telegram.messenger.SpherApi;
+import org.telegram.messenger.SpherUserData;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
@@ -357,6 +359,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
     private ListAdapter listAdapter;
     private SearchAdapter searchAdapter;
     private SimpleTextView[] nameTextView = new SimpleTextView[2];
+
+    private SpherUserData spherUserData;
+    private boolean spherDataRequested;
     private String nameTextViewRightDrawableContentDescription = null;
     private String nameTextViewRightDrawable2ContentDescription = null;
     private SimpleTextView[] onlineTextView = new SimpleTextView[4];
@@ -2137,6 +2142,17 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             if (user == null) {
                 return false;
             }
+            SpherApi.getUserData(userId, new SpherApi.UserDataCallback() {
+    @Override
+    public void onSuccess(SpherUserData data) {
+        spherUserData = data;
+    }
+
+    @Override
+    public void onError(String error) {
+        // Данные Spher пока недоступны
+    }
+});
 
             getNotificationCenter().addObserver(this, NotificationCenter.contactsDidLoad);
             getNotificationCenter().addObserver(this, NotificationCenter.newSuggestionsAvailable);
