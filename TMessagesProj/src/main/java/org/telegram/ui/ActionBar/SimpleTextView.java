@@ -66,6 +66,7 @@ public class SimpleTextView extends View implements Drawable.Callback {
     private Drawable leftDrawable;
     private Drawable rightDrawable;
     private Drawable rightDrawable2;
+    private Drawable spherBadgeDrawable;
     private Drawable replacedDrawable;
     private String replacedText;
     private int replacingDrawableTextIndex;
