@@ -11583,6 +11583,27 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (a == 1 && (rightIconIsStatus || rightIconIsPremium)) {
                     nameTextView[a].setRightDrawableOutside(true);
                 }
+                int spherBadgeRes = 0;
+
+if (spherUserData != null && spherUserData.badge != null) {
+    switch (spherUserData.badge) {
+        case "crown":
+            spherBadgeRes = R.drawable.spher_badge_crown;
+            break;
+        case "durov":
+            spherBadgeRes = R.drawable.spher_badge_durov;
+            break;
+        case "major":
+            spherBadgeRes = R.drawable.spher_badge_major;
+            break;
+    }
+}
+
+android.graphics.drawable.Drawable spherBadgeDrawable = spherBadgeRes != 0
+        ? getParentActivity().getResources().getDrawable(spherBadgeRes)
+        : null;
+
+nameTextView[a].setSpherBadgeDrawable(spherBadgeDrawable);
                 if (user.self && getMessagesController().isPremiumUser(user)) {
                     nameTextView[a].setRightDrawableOnClick(v -> {
                         showStatusSelect();
