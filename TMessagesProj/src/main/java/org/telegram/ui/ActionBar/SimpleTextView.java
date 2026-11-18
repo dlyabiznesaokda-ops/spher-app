@@ -934,6 +934,34 @@ public class SimpleTextView extends View implements Drawable.Callback {
             rightDrawable2.draw(canvas);
             totalWidth += drawablePadding + dw;
         }
+        if (spherBadgeDrawable != null && !rightDrawableHidden && rightDrawableScale > 0 && !rightDrawableOutside && !rightDrawableInside) {
+    int x = textOffsetX + textWidth + drawablePadding + (int) -scrollingOffset;
+
+    if (rightDrawable != null) {
+        x += (int) (rightDrawable.getIntrinsicWidth() * rightDrawableScale) + drawablePadding;
+    }
+    if (rightDrawable2 != null) {
+        x += (int) (rightDrawable2.getIntrinsicWidth() * rightDrawableScale) + drawablePadding;
+    }
+    if ((gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.CENTER_HORIZONTAL ||
+            (gravity & Gravity.HORIZONTAL_GRAVITY_MASK) == Gravity.RIGHT) {
+        x += offsetX;
+    }
+
+    int dw = (int) (spherBadgeDrawable.getIntrinsicWidth() * rightDrawableScale);
+    int dh = (int) (spherBadgeDrawable.getIntrinsicHeight() * rightDrawableScale);
+    int y;
+
+    if ((gravity & Gravity.VERTICAL_GRAVITY_MASK) == Gravity.CENTER_VERTICAL) {
+        y = (getMeasuredHeight() - dh) / 2 + rightDrawableTopPadding;
+    } else {
+        y = getPaddingTop() + (textHeight - dh) / 2 + rightDrawableTopPadding;
+    }
+
+    spherBadgeDrawable.setBounds(x, y, x + dw, y + dh);
+    spherBadgeDrawable.draw(canvas);
+    totalWidth += drawablePadding + dw;
+}
         int nextScrollX = totalWidth + dp(DIST_BETWEEN_SCROLLING_TEXT);
 
         if (scrollingOffset != 0) {
