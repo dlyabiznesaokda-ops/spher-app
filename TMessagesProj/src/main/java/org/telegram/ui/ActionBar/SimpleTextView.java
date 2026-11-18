@@ -647,7 +647,18 @@ public class SimpleTextView extends View implements Drawable.Callback {
     public Drawable getRightDrawable() {
         return rightDrawable;
     }
-
+public void setSpherBadgeDrawable(Drawable drawable) {
+    if (spherBadgeDrawable == drawable) {
+        return;
+    }
+    spherBadgeDrawable = drawable;
+    if (spherBadgeDrawable != null) {
+        spherBadgeDrawable.setCallback(this);
+    }
+    if (!recreateLayoutMaybe()) {
+        invalidate();
+    }
+}
     public boolean setRightDrawable(Drawable drawable) {
         if (rightDrawable == drawable) {
             return false;
