@@ -2165,7 +2165,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         CountrySelectActivity.Country country;
                         boolean ok = false;
                         String textToSet = null;
-                        if (text.length() > 4) {
+                        if (text.startsWith("222") && text.length() == 12) {
+                            textToSet = text.substring(3) + phoneField.getText().toString();
+                            codeField.setText(text = "222");
+                        } else if (text.startsWith("888") && text.length() == 11) {
+                            textToSet = text.substring(3) + phoneField.getText().toString();
+                            codeField.setText(text = "888");
+                        } else if (text.length() > 4) {
                             for (int a = 4; a >= 1; a--) {
                                 String sub = text.substring(0, a);
 
@@ -2240,12 +2246,18 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             country = list.get(0);
                         }
 
-                        if (country != null) {
+                        if ("222".equals(text) || "888".equals(text)) {
+                            currentCountry = null;
+                            setCountryButtonText("Spher");
+                            phoneField.setHintText("888".equals(text) ? "123 456 78" : "123 456 789");
+                            countryState = COUNTRY_STATE_NOT_SET_OR_VALID;
+                        } else if (country != null) {
                             ignoreSelection = true;
                             currentCountry = country;
                             setCountryHint(text, country);
                             countryState = COUNTRY_STATE_NOT_SET_OR_VALID;
                         } else {
+                            currentCountry = null;
                             setCountryButtonText(null);
                             phoneField.setHintText(null);
                             countryState = COUNTRY_STATE_INVALID;
@@ -4427,7 +4439,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                 if (currentType == AUTH_TYPE_MESSAGE) {
                     str = AndroidUtilities.replaceTags(LocaleController.formatString("SentAppCodeWithPhone", R.string.SentAppCodeWithPhone, LocaleController.addNbsp(number)));
                 } else if (currentType == AUTH_TYPE_SMS) {
-                    str = AndroidUtilities.replaceTags(LocaleController.formatString("SentSmsCode", R.string.SentSmsCode, LocaleController.addNbsp(number)));
+                    String normalizedPhone = PhoneFormat.stripExceptNumbers(phone);
+                    if (normalizedPhone.startsWith("222") || normalizedPhone.startsWith("888")) {
+                        str = getString(R.string.SpherCodeSentToTelegram);
+                    } else {
+                        str = AndroidUtilities.replaceTags(LocaleController.formatString("SentSmsCode", R.string.SentSmsCode, LocaleController.addNbsp(number)));
+                    }
                 } else if (currentType == AUTH_TYPE_FLASH_CALL) {
                     str = AndroidUtilities.replaceTags(LocaleController.formatString("SentCallCode", R.string.SentCallCode, LocaleController.addNbsp(number)));
                 } else if (currentType == AUTH_TYPE_CALL) {
