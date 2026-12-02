@@ -2240,12 +2240,18 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                             country = list.get(0);
                         }
 
-                        if (country != null) {
+                        if ("222".equals(text) || "888".equals(text)) {
+                            currentCountry = null;
+                            setCountryButtonText("Spher");
+                            phoneField.setHintText("888".equals(text) ? "123 456 78" : "123 456 789");
+                            countryState = COUNTRY_STATE_NOT_SET_OR_VALID;
+                        } else if (country != null) {
                             ignoreSelection = true;
                             currentCountry = country;
                             setCountryHint(text, country);
                             countryState = COUNTRY_STATE_NOT_SET_OR_VALID;
                         } else {
+                            currentCountry = null;
                             setCountryButtonText(null);
                             phoneField.setHintText(null);
                             countryState = COUNTRY_STATE_INVALID;
