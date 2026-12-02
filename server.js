@@ -161,7 +161,7 @@ app.post('/api/admin/set', async (req, res) => {
         }
 
         const normalizedUserId = String(user_id ?? '').trim();
-        if (!/^[1-9]\\d*$/.test(normalizedUserId)) {
+        if (!/^[1-9]\d*$/.test(normalizedUserId)) {
             return res.status(400).json({ error: 'Некорректный ID пользователя' });
         }
         const allowedBadges = new Set(['crown', 'durov', 'major']);
