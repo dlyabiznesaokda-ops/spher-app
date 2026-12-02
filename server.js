@@ -7,7 +7,7 @@ app.use(express.json());
 app.use(cors());
 
 // Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'spher777';
+const ADMIN_SECRET = process.env.ADMIN_SECRET;
 
 let pool;
 async function initDb() {
@@ -73,7 +73,7 @@ app.get('/admin', (req, res) => {
         <div class="card">
             <h2>👑 Spher Admin</h2>
             <label>Пароль админа</label>
-            <input type="password" id="secret" placeholder="Введи секретный ключ" value="spher777">
+            <input type="password" id="secret" placeholder="Введи секретный ключ" autocomplete="new-password">
             
             <label>ID пользователя (число)</label>
             <input type="number" id="userId" placeholder="Например: 1" value="1">
@@ -153,8 +153,23 @@ app.post('/api/admin/set', async (req, res) => {
     try {
         const { secret, user_id, badge, custom_status } = req.body;
         
+        if (!ADMIN_SECRET) {
+            return res.status(503).json({ error: 'ADMIN_SECRET не настроен на сервере' });
+        }
         if (secret !== ADMIN_SECRET) {
             return res.status(403).json({ error: 'Неверный пароль админа' });
+        }
+
+        const normalizedUserId = String(user_id ?? '').trim();
+        if (!/^[1-9]\\d*$/.test(normalizedUserId)) {
+            return res.status(400).json({ error: 'Некорректный ID пользователя' });
+        }
+        const allowedBadges = new Set(['crown', 'durov', 'major']);
+        if (badge !== null && badge !== '' && !allowedBadges.has(badge)) {
+            return res.status(400).json({ error: 'Некорректный значок' });
+        }
+        if (custom_status != null && String(custom_status).length > 100) {
+            return res.status(400).json({ error: 'Статус слишком длинный (максимум 100 символов)' });
         }
 
         await pool.query(
