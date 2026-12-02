@@ -2165,7 +2165,13 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                         CountrySelectActivity.Country country;
                         boolean ok = false;
                         String textToSet = null;
-                        if (text.length() > 4) {
+                        if (text.startsWith("222") && text.length() == 12) {
+                            textToSet = text.substring(3) + phoneField.getText().toString();
+                            codeField.setText(text = "222");
+                        } else if (text.startsWith("888") && text.length() == 11) {
+                            textToSet = text.substring(3) + phoneField.getText().toString();
+                            codeField.setText(text = "888");
+                        } else if (text.length() > 4) {
                             for (int a = 4; a >= 1; a--) {
                                 String sub = text.substring(0, a);
 
