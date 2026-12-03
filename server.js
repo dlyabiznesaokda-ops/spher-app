@@ -94,7 +94,7 @@ async function initDb() {
         console.error("Database initialization error:", err);
     }
 }
-initDb().then(() => pollSpherBot());
+// Database initialization and bot polling are started after all auth helpers are defined.
 
 
 // Spher account registration: a one-time code is delivered by @SpherAuthBot.
@@ -184,6 +184,20 @@ async function pollSpherBot() {
         }
     }
 }
+
+// Start the database first, then the bot long-polling loop.
+initDb()
+    .then(() => pollSpherBot())
+    .catch(error => console.error('Spher startup failed:', error));
+
+// Lightweight operational check; never exposes credentials.
+app.get('/api/health', (req, res) => {
+    res.json({
+        status: 'ok',
+        botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
+        botPollingStarted: telegramPollingStarted
+    });
+});
 
 app.post('/api/auth/redeem', async (req, res) => {
     const code = String(req.body?.code || '').trim();
