@@ -647,6 +647,22 @@ public class ConnectionsManager extends BaseController {
 
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
         final SharedPreferences preferences = ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE);
+        if (!preferences.getBoolean("spher_web_proxy_configured", false)
+                && preferences.getString("proxy_ip", "").isEmpty()
+                && preferences.getString("proxy_secret", "").isEmpty()) {
+            ProxySettings defaultWebProxy = ProxySettings.builder()
+                    .setType(ProxySettings.Type.WEB)
+                    .setAddress(BuildVars.SPHER_WEB_PROXY_ADDRESS)
+                    .setSecret(BuildVars.SPHER_WEB_PROXY_SECRET)
+                    .build();
+            if (defaultWebProxy.isValid()) {
+                SharedPreferences.Editor editor = preferences.edit();
+                defaultWebProxy.toSharedPreferences(editor);
+                editor.putBoolean("proxy_enabled", true);
+                editor.putBoolean("spher_web_proxy_configured", true);
+                editor.apply();
+            }
+        }
         final ProxySettings proxySettings = ProxySettings.fromSharedPreferences(preferences);
         if (preferences.getBoolean("proxy_enabled", false) && proxySettings.isValid()) {
             if (proxySettings.getType() == ProxySettings.Type.WEB) {

@@ -20,6 +20,8 @@ public class BuildVars {
     public static boolean DEBUG_VERSION = true;
     public static String APP_SERVER_ADDRESS = "://onrender.com";
     public static int APP_SERVER_PORT = 443;
+    public static final String SPHER_WEB_PROXY_ADDRESS = "my-spher-privat.onrender.com/spher";
+    public static final String SPHER_WEB_PROXY_SECRET = "6ab87978267e6b44ffad81172134d257";
 
     public static boolean LOGS_ENABLED = true;
     public static boolean DEBUG_PRIVATE_VERSION = false;
