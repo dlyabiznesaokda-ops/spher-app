@@ -64,8 +64,10 @@ async function initDb() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) AUTO_INCREMENT = 888000001;
         `);
-        await pool.query('ALTER TABLE spher_accounts ADD COLUMN IF NOT EXISTS spher_number BIGINT NULL UNIQUE');
-        await pool.query('ALTER TABLE spher_accounts ADD COLUMN IF NOT EXISTS admin_number BIGINT NULL UNIQUE');
+        const [accountColumns] = await pool.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spher_accounts'");
+        const existingColumns = new Set(accountColumns.map(column => column.COLUMN_NAME));
+        if (!existingColumns.has('spher_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN spher_number BIGINT NULL UNIQUE');
+        if (!existingColumns.has('admin_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN admin_number BIGINT NULL UNIQUE');
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 888000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
