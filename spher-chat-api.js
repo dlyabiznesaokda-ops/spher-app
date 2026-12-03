@@ -74,7 +74,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                 \`SELECT c.id, c.chat_type, c.title, c.created_at,
                         (SELECT m.body FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                         (SELECT m.created_at FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
-                        (SELECT a.spher_number FROM spher_chat_members other
+                        (SELECT COALESCE(a.admin_number, a.spher_number) FROM spher_chat_members other
                          JOIN spher_accounts a ON a.user_id = other.user_id
                          WHERE other.chat_id = c.id AND other.user_id <> ? LIMIT 1) AS peer_spher_number
                  FROM spher_chats c
@@ -92,13 +92,13 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
 
     app.post('/api/chats/direct', async (req, res) => {
         const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\+/, '').trim();
-        if (!/^\\d{9,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи корректный номер Spher' });
+        if (!/^\d{9,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи корректный номер Spher' });
         const conn = await pool.getConnection();
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const [peers] = await conn.query(
-                'SELECT user_id, spher_number FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+                'SELECT user_id, COALESCE(admin_number, spher_number) AS display_number FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
                 [peerNumber, peerNumber]
             );
             if (!peers.length) return res.status(404).json({ error: 'Пользователь Spher не найден' });
@@ -126,7 +126,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                 );
             }
             await conn.commit();
-            res.status(200).json({ success: true, chat_id: String(chatId), peer_spher_number: '+' + String(peers[0].spher_number) });
+            res.status(200).json({ success: true, chat_id: String(chatId), peer_spher_number: '+' + String(peers[0].display_number) });
         } catch (error) {
             await conn.rollback();
             console.error('Spher direct chat create error:', error);
@@ -141,13 +141,13 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId);
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
             const before = String(req.query.before || '');
             const params = [chatId];
             let where = 'chat_id = ?';
-            if (before && /^\\d+$/.test(before)) {
+            if (before && /^\d+$/.test(before)) {
                 where += ' AND id < ?';
                 params.push(before);
             }
@@ -171,7 +171,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (!user) return;
             const chatId = String(req.params.chatId);
             const body = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             if (!body || body.length > 10000) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 10000 символов' });
             if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const [result] = await pool.query(
@@ -194,7 +194,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const q = String(req.query.q || '').replace(/^\+/, '').trim();
-            if (!/^\\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
+            if (!/^\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
             const [items] = await pool.query(
                 \`SELECT user_id, spher_number, admin_number
                  FROM spher_accounts
