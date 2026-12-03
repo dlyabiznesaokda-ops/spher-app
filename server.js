@@ -58,8 +58,10 @@ async function initDb() {
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_accounts (
                 user_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-                telegram_user_id BIGINT NOT NULL UNIQUE,
+                telegram_user_id BIGINT NULL UNIQUE,
                 telegram_username VARCHAR(64) NULL,
+                phone VARCHAR(32) NULL UNIQUE,
+                display_name VARCHAR(120) NULL,
                 stars_balance BIGINT NOT NULL DEFAULT 1500,
                 premium_until DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -69,6 +71,9 @@ async function initDb() {
         const existingColumns = new Set(accountColumns.map(column => column.COLUMN_NAME));
         if (!existingColumns.has('spher_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN spher_number BIGINT NULL UNIQUE');
         if (!existingColumns.has('admin_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN admin_number BIGINT NULL UNIQUE');
+        if (!existingColumns.has('phone')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN phone VARCHAR(32) NULL UNIQUE');
+        if (!existingColumns.has('display_name')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN display_name VARCHAR(120) NULL');
+        try { await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 888000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
@@ -83,15 +88,23 @@ async function initDb() {
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_auth_codes (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                telegram_user_id BIGINT NOT NULL,
+                telegram_user_id BIGINT NULL,
+                phone VARCHAR(32) NULL,
                 code_hash CHAR(64) NOT NULL,
                 expires_at DATETIME NOT NULL,
                 used_at DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 INDEX idx_spher_auth_code (code_hash),
-                INDEX idx_spher_auth_tg (telegram_user_id)
+                INDEX idx_spher_auth_tg (telegram_user_id),
+                INDEX idx_spher_auth_phone (phone)
             );
         `);
+        try {
+            const [codeCols] = await pool.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spher_auth_codes'");
+            const codeColSet = new Set(codeCols.map(c => c.COLUMN_NAME));
+            if (!codeColSet.has('phone')) await pool.query('ALTER TABLE spher_auth_codes ADD COLUMN phone VARCHAR(32) NULL');
+            try { await pool.query('ALTER TABLE spher_auth_codes MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
+        } catch (e) { console.error('auth_codes migration', e.message); }
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_sessions (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -290,14 +303,153 @@ app.get('/api/auth/me', async (req, res) => {
         const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
         if (!token) return res.status(401).json({ error: 'Требуется вход' });
         const [rows] = await pool.query(
-            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
+            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.phone, a.display_name FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
-        res.json({ success: true, user_id: String(rows[0].spher_number), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+        res.json({
+            success: true,
+            user_id: String(rows[0].spher_number),
+            spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number),
+            stars_balance: Number(rows[0].stars_balance),
+            premium_until: rows[0].premium_until,
+            phone: rows[0].phone || null,
+            display_name: rows[0].display_name || null
+        });
     } catch (error) {
         console.error('Spher auth session error:', error);
         res.status(500).json({ error: 'Ошибка базы данных' });
+    }
+});
+
+// === Собственная авторизация Spher (без Telegram) ===
+function normalizePhone(raw) {
+    if (!raw) return null;
+    let p = String(raw).replace(/[^\d+]/g, '');
+    if (p.startsWith('00')) p = '+' + p.slice(2);
+    if (!p.startsWith('+') && p.length >= 10) p = '+' + p;
+    if (p.length < 11 || p.length > 16) return null;
+    return p;
+}
+
+app.post('/api/auth/request-code', async (req, res) => {
+    try {
+        const phone = normalizePhone(req.body?.phone);
+        if (!phone) return res.status(400).json({ error: 'Укажи корректный номер телефона в международном формате' });
+
+        const [recent] = await pool.query(
+            'SELECT id FROM spher_auth_codes WHERE phone = ? AND created_at > DATE_SUB(NOW(), INTERVAL 45 SECOND) AND used_at IS NULL LIMIT 1',
+            [phone]
+        );
+        if (recent.length) {
+            return res.status(429).json({ error: 'Подожди немного перед повторной отправкой кода' });
+        }
+
+        const code = makeCode();
+        await pool.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE phone = ? AND used_at IS NULL', [phone]);
+        await pool.query(
+            'INSERT INTO spher_auth_codes (phone, code_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))',
+            [phone, hashSecret(code)]
+        );
+
+        console.log(`[Spher Auth] Code for ${phone}: ${code}`);
+        const debugMode = process.env.SPHER_AUTH_DEBUG === '1' || process.env.NODE_ENV !== 'production';
+        const payload = { success: true, message: 'Код отправлен', expires_in: 600 };
+        if (debugMode) {
+            payload.debug_code = code;
+            payload.warning = 'debug_code только для разработки';
+        }
+        res.json(payload);
+    } catch (error) {
+        console.error('request-code error:', error);
+        res.status(500).json({ error: 'Не удалось отправить код' });
+    }
+});
+
+app.post('/api/auth/verify-code', async (req, res) => {
+    const phone = normalizePhone(req.body?.phone);
+    const code = String(req.body?.code || '').trim();
+    const displayName = (req.body?.display_name || '').toString().trim().slice(0, 120) || null;
+
+    if (!phone) return res.status(400).json({ error: 'Укажи номер телефона' });
+    if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Код должен состоять из 6 цифр' });
+
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [codes] = await connection.query(
+            'SELECT id FROM spher_auth_codes WHERE phone = ? AND code_hash = ? AND used_at IS NULL AND expires_at > NOW() ORDER BY id DESC LIMIT 1 FOR UPDATE',
+            [phone, hashSecret(code)]
+        );
+        if (!codes.length) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Код неверный, уже использован или истёк' });
+        }
+        await connection.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE id = ?', [codes[0].id]);
+
+        let [accounts] = await connection.query(
+            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1',
+            [phone]
+        );
+
+        if (!accounts.length) {
+            const [insertResult] = await connection.query(
+                'INSERT INTO spher_accounts (phone, display_name, stars_balance) VALUES (?, ?, 1500)',
+                [phone, displayName]
+            );
+            const newUserId = insertResult.insertId;
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, newUserId]);
+            [accounts] = await connection.query(
+                'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE user_id = ? LIMIT 1',
+                [newUserId]
+            );
+        } else if (displayName && !accounts[0].display_name) {
+            await connection.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, accounts[0].user_id]);
+        }
+
+        const account = accounts[0];
+        if (!account.spher_number) {
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, account.user_id]);
+            account.spher_number = allocated.insertId;
+        }
+
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        await connection.query(
+            'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 90 DAY))',
+            [account.user_id, hashSecret(sessionToken)]
+        );
+        await connection.commit();
+
+        res.json({
+            success: true,
+            user_id: String(account.spher_number),
+            spher_number: '+' + String(account.admin_number || account.spher_number),
+            stars_balance: Number(account.stars_balance),
+            premium_until: account.premium_until,
+            display_name: account.display_name || displayName,
+            session_token: sessionToken
+        });
+    } catch (error) {
+        await connection.rollback();
+        console.error('verify-code error:', error);
+        res.status(500).json({ error: 'Ошибка входа. Попробуй позже.' });
+    } finally {
+        connection.release();
+    }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+    try {
+        const authorization = String(req.get('authorization') || '');
+        const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+        if (!token) return res.status(400).json({ error: 'Нет токена' });
+        await pool.query('DELETE FROM spher_sessions WHERE token_hash = ?', [hashSecret(token)]);
+        res.json({ success: true });
+    } catch (error) {
+        console.error('logout error:', error);
+        res.status(500).json({ error: 'Ошибка выхода' });
     }
 });
 
