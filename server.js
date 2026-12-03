@@ -115,6 +115,19 @@ async function initDb() {
                 INDEX idx_spher_session_user (user_id)
             );
         `);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_stars_ledger (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                amount BIGINT NOT NULL,
+                balance_after BIGINT NOT NULL,
+                kind VARCHAR(40) NOT NULL,
+                counterparty_user_id BIGINT NULL,
+                meta JSON NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_stars_ledger_user (user_id, id)
+            )
+        `);
         // Ensure the first public Spher number starts at +888000001,
         // including databases where the accounts table already existed.
         await pool.query('ALTER TABLE spher_accounts AUTO_INCREMENT = 888000001');
@@ -400,6 +413,10 @@ app.post('/api/auth/verify-code', async (req, res) => {
             const newUserId = insertResult.insertId;
             const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
             await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, newUserId]);
+            await connection.query(
+                'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, meta) VALUES (?,?,?,?,?)',
+                [newUserId, 1500, 1500, 'signup_bonus', JSON.stringify({ note: 'Стартовый баланс' })]
+            );
             [accounts] = await connection.query(
                 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE user_id = ? LIMIT 1',
                 [newUserId]
@@ -450,6 +467,129 @@ app.post('/api/auth/logout', async (req, res) => {
     } catch (error) {
         console.error('logout error:', error);
         res.status(500).json({ error: 'Ошибка выхода' });
+    }
+});
+
+// === Spher Stars economy (server-authoritative) ===
+async function authAccountFromRequest(req, res) {
+    const authorization = String(req.get('authorization') || '');
+    const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+    if (!token) {
+        res.status(401).json({ error: 'Требуется вход' });
+        return null;
+    }
+    const [rows] = await pool.query(
+        `SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until
+         FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1`,
+        [hashSecret(token)]
+    );
+    if (!rows.length) {
+        res.status(401).json({ error: 'Сессия истекла' });
+        return null;
+    }
+    return rows[0];
+}
+
+app.get('/api/stars/balance', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        res.json({
+            success: true,
+            stars_balance: Number(account.stars_balance),
+            premium_until: account.premium_until,
+            spher_number: '+' + String(account.admin_number || account.spher_number)
+        });
+    } catch (error) {
+        console.error('stars balance error:', error);
+        res.status(500).json({ error: 'Не удалось получить баланс' });
+    }
+});
+
+app.get('/api/stars/history', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        const limit = Math.min(100, Math.max(1, parseInt(req.query.limit || '30', 10) || 30));
+        const [items] = await pool.query(
+            `SELECT id, amount, balance_after, kind, counterparty_user_id, meta, created_at
+             FROM spher_stars_ledger WHERE user_id = ? ORDER BY id DESC LIMIT ?`,
+            [account.user_id, limit]
+        );
+        res.json({
+            success: true,
+            items: items.map(x => ({
+                id: String(x.id),
+                amount: Number(x.amount),
+                balance_after: Number(x.balance_after),
+                kind: x.kind,
+                counterparty_user_id: x.counterparty_user_id ? String(x.counterparty_user_id) : null,
+                meta: x.meta,
+                created_at: x.created_at
+            }))
+        });
+    } catch (error) {
+        console.error('stars history error:', error);
+        res.status(500).json({ error: 'Не удалось получить историю' });
+    }
+});
+
+app.post('/api/stars/transfer', async (req, res) => {
+    const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\+/, '').trim();
+    const amount = Number(req.body?.amount);
+    if (!/^\d{6,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи корректный номер Spher получателя' });
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return res.status(400).json({ error: 'Сумма должна быть целым числом от 1' });
+
+    const connection = await pool.getConnection();
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+
+        await connection.beginTransaction();
+        const [peers] = await connection.query(
+            'SELECT user_id, COALESCE(admin_number, spher_number) AS display_number, stars_balance FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1 FOR UPDATE',
+            [peerNumber, peerNumber]
+        );
+        if (!peers.length) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Получатель не найден' });
+        }
+        if (Number(peers[0].user_id) === Number(account.user_id)) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Нельзя перевести себе' });
+        }
+
+        const [senderRows] = await connection.query(
+            'SELECT user_id, stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE',
+            [account.user_id]
+        );
+        const senderBalance = Number(senderRows[0].stars_balance);
+        if (senderBalance < amount) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Недостаточно Spher Stars' });
+        }
+
+        const newSender = senderBalance - amount;
+        const newPeer = Number(peers[0].stars_balance) + amount;
+        await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [newSender, account.user_id]);
+        await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [newPeer, peers[0].user_id]);
+        await connection.query(
+            'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, counterparty_user_id, meta) VALUES (?,?,?,?,?,?)',
+            [account.user_id, -amount, newSender, 'transfer_out', peers[0].user_id, JSON.stringify({ peer: '+' + peers[0].display_number })]
+        );
+        await connection.query(
+            'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, counterparty_user_id, meta) VALUES (?,?,?,?,?,?)',
+            [peers[0].user_id, amount, newPeer, 'transfer_in', account.user_id, JSON.stringify({ from: '+' + String(account.admin_number || account.spher_number) })]
+        );
+        await connection.commit();
+        res.json({ success: true, stars_balance: newSender, transferred: amount, peer_spher_number: '+' + String(peers[0].display_number) });
+    } catch (error) {
+        await connection.rollback();
+        console.error('stars transfer error:', error);
+        res.status(500).json({ error: 'Не удалось выполнить перевод' });
+    } finally {
+        connection.release();
     }
 });
 
@@ -673,12 +813,30 @@ app.post('/api/admin/account/stars', async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
     const userId = String(req.body?.user_id || '').trim(); const amount = Number(req.body?.amount);
     if (!/^\d+$/.test(userId) || !Number.isSafeInteger(amount) || amount < -1000000000 || amount > 1000000000) return res.status(400).json({error:'Некорректный ID или сумма'});
+    const connection = await pool.getConnection();
     try {
-        const [r] = await pool.query('UPDATE spher_accounts SET stars_balance = GREATEST(0, stars_balance + ?) WHERE user_id = ?', [amount,userId]);
-        if (!r.affectedRows) return res.status(404).json({error:'Пользователь не найден'});
-        await pool.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['stars_adjust',userId,JSON.stringify({amount})]);
-        res.json({success:true});
-    } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить баланс'});}
+        await connection.beginTransaction();
+        const [rows] = await connection.query('SELECT stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE', [userId]);
+        if (!rows.length) {
+            await connection.rollback();
+            return res.status(404).json({error:'Пользователь не найден'});
+        }
+        const next = Math.max(0, Number(rows[0].stars_balance) + amount);
+        await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [next, userId]);
+        await connection.query(
+            'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, meta) VALUES (?,?,?,?,?)',
+            [userId, amount, next, 'admin_adjust', JSON.stringify({ by: 'admin' })]
+        );
+        await connection.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['stars_adjust',userId,JSON.stringify({amount, balance_after: next})]);
+        await connection.commit();
+        res.json({success:true, stars_balance: next});
+    } catch(e){
+        await connection.rollback();
+        console.error(e);
+        res.status(500).json({error:'Не удалось изменить баланс'});
+    } finally {
+        connection.release();
+    }
 });
 app.post('/api/admin/account/premium', async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
