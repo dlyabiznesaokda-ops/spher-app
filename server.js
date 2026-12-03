@@ -569,7 +569,7 @@ app.get('/api/admin/session', (req, res) => {
     const role = roleOf(req);
     if (!role) return res.status(403).json({ error: 'Неверный ключ доступа' });
     res.json({ success: true, role });
-}
+});
 app.get('/api/admin/nfts', async (req, res) => {
     if (!requireRole(req, res, ['owner', 'admin'])) return;
     try {
