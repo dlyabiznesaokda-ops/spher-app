@@ -423,4 +423,89 @@ public class SpherApi {
         });
     }
 
+    public interface StarsBalanceCallback {
+        void onSuccess(long balance, String premiumUntil, String spherNumber);
+        void onError(String error);
+    }
+
+    public interface StarsHistoryCallback {
+        void onSuccess(java.util.List<org.json.JSONObject> items);
+        void onError(String error);
+    }
+
+    public static void getStarsBalance(String token, StarsBalanceCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject json = authenticatedRequest("/api/stars/balance", "GET", token, null);
+                mainHandler.post(() -> callback.onSuccess(
+                        json.optLong("stars_balance", 0),
+                        json.optString("premium_until", null),
+                        json.optString("spher_number", "")));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void getStarsHistory(String token, StarsHistoryCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject json = authenticatedRequest("/api/stars/history?limit=50", "GET", token, null);
+                org.json.JSONArray arr = json.optJSONArray("items");
+                java.util.ArrayList<org.json.JSONObject> items = new java.util.ArrayList<>();
+                if (arr != null) for (int i = 0; i < arr.length(); i++) items.add(arr.getJSONObject(i));
+                mainHandler.post(() -> callback.onSuccess(items));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void transferStars(String token, String peerSpherNumber, long amount, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("peer_spher_number", peerSpherNumber);
+                payload.put("amount", amount);
+                JSONObject json = authenticatedRequest("/api/stars/transfer", "POST", token, payload);
+                mainHandler.post(() -> callback.onSuccess(String.valueOf(json.optLong("stars_balance", 0))));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка перевода" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void listGifts(String token, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject json = authenticatedRequest("/api/gifts", "GET", token, null);
+                org.json.JSONArray arr = json.optJSONArray("items");
+                StringBuilder sb = new StringBuilder();
+                if (arr != null) for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject g = arr.getJSONObject(i);
+                    if (i > 0) sb.append("\n");
+                    sb.append(g.optString("id")).append("|").append(g.optString("name")).append("|").append(g.optLong("price_stars", 0));
+                }
+                mainHandler.post(() -> callback.onSuccess(sb.toString()));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void sendGift(String token, String peerSpherNumber, long giftId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("peer_spher_number", peerSpherNumber);
+                payload.put("gift_id", giftId);
+                JSONObject json = authenticatedRequest("/api/gifts/send", "POST", token, payload);
+                mainHandler.post(() -> callback.onSuccess(String.valueOf(json.optLong("stars_balance", 0))));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка подарка" : e.getMessage()));
+            }
+        });
+    }
+
+
 }

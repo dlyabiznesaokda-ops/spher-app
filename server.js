@@ -690,13 +690,24 @@ app.get('/admin/manage', (req, res) => {
  <section><label>Секрет администратора <input id="secret" type="password" autocomplete="current-password"></label><button onclick="load()">Войти / обновить список</button><div id="msg"></div></section>
  <section><h2>Пользователи</h2><div style="overflow:auto"><table><thead><tr><th>Spher ID</th><th>Telegram ID</th><th>Баланс</th><th>Premium</th><th>Управление</th></tr></thead><tbody id="users"></tbody></table></div></section>
  <section><h2>Действия с пользователем</h2><input id="uid" placeholder="Внутренний ID аккаунта"><input id="stars" type="number" placeholder="Изменение Stars (+/-)"><button onclick="act('stars')">Изменить Stars</button><input id="days" type="number" placeholder="Дней Premium (0 = отключить)"><button onclick="act('premium')">Изменить Premium</button><button onclick="act('number')">Выдать +888</button></section>
+ <section><h2>Роли админов (owner / admin / support)</h2>
+ <p>Bootstrap: секрет ADMIN_SECRET = owner. Либо логин/пароль индивидуального админа.</p>
+ <input id="adminUser" placeholder="username админа"><input id="adminPass" type="password" placeholder="пароль админа (мин 8)">
+ <select id="adminRole"><option value="support">support</option><option value="admin">admin</option><option value="owner">owner</option></select>
+ <button onclick="createAdmin()">Создать/обновить админа</button>
+ <button onclick="loadAdmins()">Список админов</button>
+ <pre id="admins"></pre>
+ </section>
  <section><h2>Журнал операций</h2><button onclick="audit()">Обновить журнал</button><pre id="log"></pre></section></main>
  <script>
- const el=id=>document.getElementById(id), headers=()=>({'Content-Type':'application/json','x-admin-secret':el('secret').value});
- async function load(){try{const r=await fetch('/api/admin/accounts',{headers:headers()}),d=await r.json();if(!r.ok)throw Error(d.error);el('users').innerHTML=d.items.map(x=>'<tr><td>'+x.number+'</td><td>'+x.telegram_user_id+'</td><td>'+x.stars_balance+'</td><td>'+(x.premium_until||'—')+'</td><td><button onclick="selectUser(\''+x.internal_user_id+'\')">Выбрать</button></td></tr>').join('');el('msg').textContent='Загружено: '+d.items.length;}catch(e){el('msg').textContent='Ошибка: '+e.message}}
+ const el=id=>document.getElementById(id);
+ function headers(){const h={'Content-Type':'application/json'};const s=el('secret').value;if(s)h['x-admin-secret']=s;const u=el('adminUser')&&el('adminUser').value;const p=el('adminPass')&&el('adminPass').value;if(u&&p){h['x-admin-user']=u;h['x-admin-pass']=p;}return h}
+ async function load(){try{const r=await fetch('/api/admin/accounts',{headers:headers()}),d=await r.json();if(!r.ok)throw Error(d.error);el('users').innerHTML=d.items.map(x=>'<tr><td>'+x.number+'</td><td>'+(x.telegram_user_id||x.phone||'—')+'</td><td>'+x.stars_balance+'</td><td>'+(x.premium_until||'—')+'</td><td><button onclick="selectUser(\''+x.internal_user_id+'\')">Выбрать</button></td></tr>').join('');el('msg').textContent='Загружено: '+d.items.length;}catch(e){el('msg').textContent='Ошибка: '+e.message}}
  function selectUser(id){el('uid').value=id}
  async function act(kind){try{const payload={user_id:el('uid').value};let url='/api/admin/account/'+kind;if(kind==='stars')payload.amount=Number(el('stars').value);if(kind==='premium')payload.days=Number(el('days').value);const r=await fetch(url,{method:'POST',headers:headers(),body:JSON.stringify(payload)}),d=await r.json();if(!r.ok)throw Error(d.error);el('msg').textContent=kind==='number'?'Выдан номер '+d.number:'Изменение сохранено';await load()}catch(e){el('msg').textContent='Ошибка: '+e.message}}
  async function audit(){try{const r=await fetch('/api/admin/audit',{headers:headers()}),d=await r.json();if(!r.ok)throw Error(d.error);el('log').textContent=d.items.map(x=>x.created_at+' · '+x.action+' · user '+x.target_user_id+' · '+JSON.stringify(x.details)).join('\n')}catch(e){el('log').textContent=e.message}}
+ async function createAdmin(){try{const r=await fetch('/api/admin/users',{method:'POST',headers:headers(),body:JSON.stringify({username:el('adminUser').value,password:el('adminPass').value,role:el('adminRole').value})});const d=await r.json();if(!r.ok)throw Error(d.error);el('msg').textContent='Админ сохранён: '+d.username+' ('+d.role+')';await loadAdmins()}catch(e){el('msg').textContent='Ошибка: '+e.message}}
+ async function loadAdmins(){try{const r=await fetch('/api/admin/users',{headers:headers()});const d=await r.json();if(!r.ok)throw Error(d.error);el('admins').textContent=(d.items||[]).map(x=>'#'+x.id+' '+x.username+' · '+x.role+(x.is_active?'':' · off')).join('\\n')||'Пусто'}catch(e){el('admins').textContent=e.message}}
  </script></html>`);
 });
 
@@ -787,8 +798,8 @@ el('secret').addEventListener('change',loadGifts);
 app.get('/api/admin/accounts', async (req, res) => {
     if (!(await isAdmin(req))) return res.status(403).json({ error: 'Доступ запрещён' });
     try {
-        const [items] = await pool.query('SELECT user_id AS internal_user_id, telegram_user_id, telegram_username, spher_number, admin_number, stars_balance, premium_until, created_at FROM spher_accounts ORDER BY created_at DESC LIMIT 500');
-        res.json({ items: items.map(x => ({ ...x, user_id: String(x.internal_user_id), spher_id: '+' + String(x.spher_number), number: x.admin_number ? '+' + String(x.admin_number) : '+' + String(x.spher_number), stars_balance: Number(x.stars_balance) })) });
+        const [items] = await pool.query('SELECT user_id AS internal_user_id, telegram_user_id, telegram_username, phone, display_name, spher_number, admin_number, stars_balance, premium_until, created_at FROM spher_accounts ORDER BY created_at DESC LIMIT 500');
+        res.json({ items: items.map(x => ({ ...x, user_id: String(x.internal_user_id), spher_id: '+' + String(x.spher_number), number: x.admin_number ? '+' + String(x.admin_number) : '+' + String(x.spher_number), stars_balance: Number(x.stars_balance), phone: x.phone || null })) });
     } catch (e) { console.error(e); res.status(500).json({ error: 'Не удалось загрузить пользователей' }); }
 });
 app.post('/api/admin/account/number', async (req, res) => {
@@ -994,6 +1005,102 @@ app.get('/api/nft/:id/:media(image|animation)', async (req, res) => {
         res.send(rows[0][req.params.media + '_data']);
     } catch (err) {
         console.error(err); res.status(500).end();
+    }
+});
+
+// === User gifts marketplace (server-authoritative prices) ===
+async function ensureGiftTables() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_gift_catalog (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(120) NOT NULL,
+            description TEXT,
+            price_stars BIGINT NOT NULL DEFAULT 0,
+            active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    `);
+    const [count] = await pool.query('SELECT COUNT(*) AS c FROM spher_gift_catalog');
+    if (Number(count[0].c) === 0) {
+        await pool.query(
+            "INSERT INTO spher_gift_catalog (name, description, price_stars) VALUES ('Звезда','Классический подарок Spher',50),('Сердце','Тёплый подарок',100),('Премиум-бокс','Редкий подарок',500)"
+        );
+    }
+}
+
+app.get('/api/gifts', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        await ensureGiftTables();
+        const [items] = await pool.query(
+            'SELECT id, name, description, price_stars FROM spher_gift_catalog WHERE active = 1 ORDER BY price_stars, id'
+        );
+        res.json({ success: true, items: items.map(x => ({ id: String(x.id), name: x.name, description: x.description, price_stars: Number(x.price_stars) })) });
+    } catch (e) {
+        console.error(e);
+        res.status(500).json({ error: 'Не удалось загрузить подарки' });
+    }
+});
+
+app.post('/api/gifts/send', async (req, res) => {
+    const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\+/, '').trim();
+    const giftId = Number(req.body?.gift_id);
+    if (!/^\d{6,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи номер получателя' });
+    if (!Number.isSafeInteger(giftId) || giftId < 1) return res.status(400).json({ error: 'Некорректный gift_id' });
+
+    const connection = await pool.getConnection();
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        await ensureGiftTables();
+        await connection.beginTransaction();
+
+        const [gifts] = await connection.query('SELECT id, name, price_stars FROM spher_gift_catalog WHERE id = ? AND active = 1 LIMIT 1', [giftId]);
+        if (!gifts.length) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Подарок не найден' });
+        }
+        const price = Number(gifts[0].price_stars);
+
+        const [peers] = await connection.query(
+            'SELECT user_id, COALESCE(admin_number, spher_number) AS display_number FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+            [peerNumber, peerNumber]
+        );
+        if (!peers.length) {
+            await connection.rollback();
+            return res.status(404).json({ error: 'Получатель не найден' });
+        }
+        if (Number(peers[0].user_id) === Number(account.user_id)) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Нельзя отправить подарок себе' });
+        }
+
+        const [senderRows] = await connection.query('SELECT stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE', [account.user_id]);
+        const balance = Number(senderRows[0].stars_balance);
+        if (balance < price) {
+            await connection.rollback();
+            return res.status(400).json({ error: 'Недостаточно Stars для подарка' });
+        }
+        const next = balance - price;
+        await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [next, account.user_id]);
+        await connection.query(
+            'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, counterparty_user_id, meta) VALUES (?,?,?,?,?,?)',
+            [account.user_id, -price, next, 'gift_send', peers[0].user_id, JSON.stringify({ gift_id: giftId, gift: gifts[0].name, peer: '+' + peers[0].display_number })]
+        );
+        // Track ownership-like receipt for recipient
+        await connection.query(
+            'INSERT INTO spher_nft_ownership (gift_id, user_id, issued_by) VALUES (?,?,?)',
+            [giftId, peers[0].user_id, 'user_gift']
+        ).catch(() => {});
+        await connection.commit();
+        res.json({ success: true, stars_balance: next, gift: gifts[0].name, peer_spher_number: '+' + peers[0].display_number });
+    } catch (e) {
+        await connection.rollback();
+        console.error('gift send', e);
+        res.status(500).json({ error: 'Не удалось отправить подарок' });
+    } finally {
+        connection.release();
     }
 });
 

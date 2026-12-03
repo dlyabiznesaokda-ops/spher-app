@@ -64,9 +64,13 @@ public class SpherChatsActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setTitle(chatId == null ? "Spher" : chatTitle);
+        if (chatId == null) {
+            actionBar.createMenu().addItem(10, "Stars");
+        }
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) {
                 if (id == -1) finishFragment();
+                else if (id == 10) presentFragment(new SpherWalletActivity(sessionToken));
             }
         });
 
