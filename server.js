@@ -3,11 +3,11 @@ const mysql = require('mysql2/promise');
 const cors = require('cors');
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '12mb' }));
 app.use(cors());
 
 // Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'spher777';
+const ADMIN_SECRET = process.env.ADMIN_SECRET;
 
 let pool;
 async function initDb() {
@@ -38,6 +38,21 @@ async function initDb() {
             );
         `);
         console.log("Table 'spher_users' is ready!");
+
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_nft_gifts (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(120) NOT NULL,
+                description TEXT,
+                image_data LONGBLOB NOT NULL,
+                image_mime VARCHAR(100) NOT NULL,
+                animation_data LONGBLOB NULL,
+                animation_mime VARCHAR(100) NULL,
+                issued_by VARCHAR(120) NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        `);
+        console.log("Table 'spher_nft_gifts' is ready!");
     } catch (err) {
         console.error("Database initialization error:", err);
     }
@@ -73,7 +88,7 @@ app.get('/admin', (req, res) => {
         <div class="card">
             <h2>👑 Spher Admin</h2>
             <label>Пароль админа</label>
-            <input type="password" id="secret" placeholder="Введи секретный ключ" value="spher777">
+            <input type="password" id="secret" placeholder="Введи секретный ключ" >
             
             <label>ID пользователя (число)</label>
             <input type="number" id="userId" placeholder="Например: 1" value="1">
@@ -167,6 +182,112 @@ app.post('/api/admin/set', async (req, res) => {
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: 'Database error' });
+    }
+});
+
+
+ 
+// NFT gifts admin page. Media files are stored in MySQL so they survive Render restarts.
+app.get('/admin/nft', (req, res) => {
+    res.type('html').send(`<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spher NFT Admin</title>
+<style>
+body{margin:0;background:#0b1220;color:#eef4ff;font:15px system-ui;padding:24px}
+main{max-width:620px;margin:auto;background:#17243a;padding:24px;border-radius:18px}
+h1{color:#62c5ff}label{display:block;margin-top:14px;color:#b7c8df}
+input,textarea,button{box-sizing:border-box;width:100%;padding:12px;margin-top:6px;border-radius:9px;border:1px solid #38506d;background:#0d192b;color:white}
+button{background:#168bd2;border:0;font-weight:700;margin-top:18px}
+small{color:#9db1ca}#msg{margin-top:14px;white-space:pre-wrap}
+.item{border-top:1px solid #38506d;padding:12px 0}
+</style>
+<main><h1>🎁 Spher NFT Gifts</h1>
+<label>Ключ администратора<input id="secret" type="password" autocomplete="current-password"></label>
+<label>Название NFT<input id="name" maxlength="120"></label>
+<label>Описание<textarea id="description" rows="3"></textarea></label>
+<label>Кем выпущен<input id="issuedBy" maxlength="120" placeholder="Например, Spher Team"></label>
+<label>Изображение (PNG, JPG, WEBP — до 4 МБ)<input id="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
+<label>Анимация (GIF, WEBP, MP4 — до 4 МБ)<input id="animation" type="file" accept="image/gif,image/webp,video/mp4"></label>
+<button onclick="createGift()">Создать NFT-подарок</button>
+<div id="msg"></div><h2>Выпущенные NFT</h2><div id="items"></div></main>
+<script>
+const el=id=>document.getElementById(id);
+const secret=()=>el('secret').value;
+function fileData(file){return new Promise((resolve,reject)=>{if(!file){resolve(null);return}if(file.size>4*1024*1024){reject(new Error('Файл больше 4 МБ'));return}const r=new FileReader();r.onload=()=>resolve({mime:file.type,data:String(r.result).split(',')[1]});r.onerror=reject;r.readAsDataURL(file)})}
+async function createGift(){try{
+ const image=await fileData(el('image').files[0]);if(!image)throw new Error('Добавь изображение NFT');
+ const animation=await fileData(el('animation').files[0]);
+ const payload={secret:secret(),name:el('name').value,description:el('description').value,issued_by:el('issuedBy').value,image_base64:image.data,image_mime:image.mime,animation_base64:animation?.data||null,animation_mime:animation?.mime||null};
+ const r=await fetch('/api/admin/nfts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ const d=await r.json();if(!r.ok)throw new Error(d.error||'Не удалось создать NFT');
+ el('msg').textContent='NFT создан. ID: '+d.id;el('name').value='';el('description').value='';el('image').value='';el('animation').value='';await loadGifts();
+ }catch(e){el('msg').textContent='Ошибка: '+e.message}}
+async function loadGifts(){if(!secret())return;const r=await fetch('/api/admin/nfts',{headers:{'x-admin-secret':secret()}});const d=await r.json();if(!r.ok){el('items').textContent=d.error||'Ошибка загрузки';return}el('items').innerHTML=d.items.map(x=>'<div class="item"><b>#'+x.id+' '+escapeHtml(x.name)+'</b><br><small>'+escapeHtml(x.issued_by)+' · '+escapeHtml(x.created_at||'')+'</small><p>'+escapeHtml(x.description||'')+'</p><button onclick="deleteGift('+x.id+')">Удалить</button></div>').join('')||'Пока нет NFT'}
+function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+async function deleteGift(id){if(!confirm('Удалить NFT #'+id+'?'))return;const r=await fetch('/api/admin/nfts/'+id,{method:'DELETE',headers:{'x-admin-secret':secret()}});const d=await r.json();el('msg').textContent=r.ok?'NFT удалён':(d.error||'Ошибка');await loadGifts()}
+el('secret').addEventListener('change',loadGifts);
+</script></html>`);
+});
+
+// NFT metadata and protected administration API.
+function isAdmin(req) {
+    const supplied = req.get('x-admin-secret') || req.body?.secret;
+    return Boolean(ADMIN_SECRET && supplied && supplied === ADMIN_SECRET);
+}
+app.get('/api/admin/nfts', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    try {
+        const [items] = await pool.query('SELECT id, name, description, issued_by, created_at, image_mime, animation_mime FROM spher_nft_gifts ORDER BY id DESC');
+        res.json({ items: items.map(x => ({ ...x, image_url: '/api/nft/' + x.id + '/image', animation_url: x.animation_mime ? '/api/nft/' + x.id + '/animation' : null })) });
+    } catch (err) {
+        console.error(err); res.status(500).json({ error: 'Ошибка базы данных' });
+    }
+});
+app.post('/api/admin/nfts', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    try {
+        const { name, description, issued_by, image_base64, image_mime, animation_base64, animation_mime } = req.body;
+        const allowedImage = ['image/png', 'image/jpeg', 'image/webp'];
+        const allowedAnimation = ['image/gif', 'image/webp', 'video/mp4'];
+        if (!name?.trim() || !issued_by?.trim() || !image_base64 || !allowedImage.includes(image_mime)) {
+            return res.status(400).json({ error: 'Нужны название, автор и изображение PNG/JPG/WEBP' });
+        }
+        if (name.length > 120 || issued_by.length > 120 || (description || '').length > 4000) {
+            return res.status(400).json({ error: 'Слишком длинное название, описание или имя автора' });
+        }
+        const image = Buffer.from(image_base64, 'base64');
+        const animation = animation_base64 ? Buffer.from(animation_base64, 'base64') : null;
+        if (!image.length || image.length > 4 * 1024 * 1024 || (animation && (!allowedAnimation.includes(animation_mime) || animation.length > 4 * 1024 * 1024))) {
+            return res.status(400).json({ error: 'Файл должен быть допустимого формата и не больше 4 МБ' });
+        }
+        const [result] = await pool.query(
+            'INSERT INTO spher_nft_gifts (name, description, image_data, image_mime, animation_data, animation_mime, issued_by) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [name.trim(), description || '', image, image_mime, animation, animation ? animation_mime : null, issued_by.trim()]
+        );
+        res.status(201).json({ success: true, id: result.insertId });
+    } catch (err) {
+        console.error(err); res.status(500).json({ error: 'Не удалось сохранить NFT' });
+    }
+});
+app.delete('/api/admin/nfts/:id', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    try {
+        await pool.query('DELETE FROM spher_nft_gifts WHERE id = ?', [req.params.id]);
+        res.json({ success: true });
+    } catch (err) {
+        console.error(err); res.status(500).json({ error: 'Не удалось удалить NFT' });
+    }
+});
+app.get('/api/nft/:id/:media(image|animation)', async (req, res) => {
+    try {
+        const column = req.params.media === 'image' ? 'image_data, image_mime' : 'animation_data, animation_mime';
+        const [rows] = await pool.query('SELECT ' + column + ' FROM spher_nft_gifts WHERE id = ?', [req.params.id]);
+        if (!rows.length || !rows[0][req.params.media + '_data']) return res.status(404).end();
+        res.type(rows[0][req.params.media + '_mime']);
+        res.set('Cache-Control', 'public, max-age=3600');
+        res.send(rows[0][req.params.media + '_data']);
+    } catch (err) {
+        console.error(err); res.status(500).end();
     }
 });
 
