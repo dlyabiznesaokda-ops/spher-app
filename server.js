@@ -7,7 +7,7 @@ app.use(express.json({ limit: '12mb' }));
 app.use(cors());
 
 // Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET;
+const ADMIN_SECRET = process.env.ADMIN_SECRET || 'spher777';
 
 let pool;
 async function initDb() {
