@@ -189,6 +189,56 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         }
     });
 
+    async function createMultiUserChat(req, res, chatType) {
+        const conn = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const title = String(req.body?.title || '').trim();
+            const rawMembers = Array.isArray(req.body?.member_spher_numbers) ? req.body.member_spher_numbers : [];
+            if (!title || title.length > 160) return res.status(400).json({ error: 'Название должно содержать от 1 до 160 символов' });
+            if (rawMembers.length > 99) return res.status(400).json({ error: 'В одном чате может быть не более 100 участников' });
+            const numbers = [...new Set(rawMembers.map(x => String(x || '').replace(/^\+/, '').trim()).filter(x => /^\d{9,15}$/.test(x)))];
+            if (numbers.length !== rawMembers.length) return res.status(400).json({ error: 'Проверь номера участников Spher' });
+            const memberIds = [Number(user.user_id)];
+            if (numbers.length) {
+                const placeholders = numbers.map(() => '?').join(',');
+                const [accounts] = await conn.query(
+                    `SELECT user_id FROM spher_accounts WHERE spher_number IN (${placeholders}) OR admin_number IN (${placeholders})`,
+                    [...numbers, ...numbers]
+                );
+                if (accounts.length !== numbers.length) return res.status(404).json({ error: 'Один или несколько участников Spher не найдены' });
+                for (const account of accounts) memberIds.push(Number(account.user_id));
+            }
+            const uniqueIds = [...new Set(memberIds)];
+            await conn.beginTransaction();
+            const [created] = await conn.query(
+                'INSERT INTO spher_chats (chat_type, title, created_by) VALUES (?,?,?)',
+                [chatType, title, user.user_id]
+            );
+            const values = [];
+            const rows = uniqueIds.map((id, index) => {
+                values.push(created.insertId, id, index === 0 ? 'owner' : 'member');
+                return '(?,?,?)';
+            }).join(',');
+            await conn.query(
+                `INSERT INTO spher_chat_members (chat_id, user_id, role) VALUES ${rows}`,
+                values
+            );
+            await conn.commit();
+            res.status(201).json({ success: true, chat_id: String(created.insertId), chat_type: chatType, title, member_count: uniqueIds.length });
+        } catch (error) {
+            await conn.rollback();
+            console.error('Spher multi-user chat create error:', error);
+            res.status(500).json({ error: 'Не удалось создать чат' });
+        } finally {
+            conn.release();
+        }
+    }
+
+    app.post('/api/chats/group', (req, res) => createMultiUserChat(req, res, 'group'));
+    app.post('/api/chats/channel', (req, res) => createMultiUserChat(req, res, 'channel'));
+
     app.get('/api/users/search', async (req, res) => {
         try {
             const user = await authenticatedUser(req, res);
