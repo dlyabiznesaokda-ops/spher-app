@@ -2089,6 +2089,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         }
 
         private void showAccount(SpherAuthData data) {
+            showDoneButton(false, true);
             codeInput.setVisibility(GONE);
             accountView.setVisibility(VISIBLE);
             accountView.setText("Аккаунт создан / вход выполнен\n\nSpher ID: " + data.userId +
