@@ -1,0 +1,20 @@
+name: Spher backend syntax check
+
+on:
+  pull_request:
+    branches: [feat/admin-panel-support-status]
+  push:
+    branches: [feat/spher-nft-admin-marketplace]
+
+jobs:
+  node-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check backend JavaScript syntax
+        run: |
+          node --check server.js
+          node --check nft.js
