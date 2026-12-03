@@ -91,7 +91,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     });
 
     app.post('/api/chats/direct', async (req, res) => {
-        const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\\+/, '').trim();
+        const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\+/, '').trim();
         if (!/^\\d{9,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи корректный номер Spher' });
         const conn = await pool.getConnection();
         try {
@@ -154,7 +154,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             params.push(limit);
             const [items] = await pool.query(
                 \`SELECT id, chat_id, sender_id, body, created_at
-                 FROM spher_messages WHERE \${where}
+                 FROM spher_messages WHERE ${where}
                  ORDER BY id DESC LIMIT ?\`,
                 params
             );
@@ -193,7 +193,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
-            const q = String(req.query.q || '').replace(/^\\+/, '').trim();
+            const q = String(req.query.q || '').replace(/^\+/, '').trim();
             if (!/^\\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
             const [items] = await pool.query(
                 \`SELECT user_id, spher_number, admin_number
