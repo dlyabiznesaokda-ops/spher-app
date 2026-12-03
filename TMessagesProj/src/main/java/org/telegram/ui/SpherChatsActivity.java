@@ -80,7 +80,7 @@ public class SpherChatsActivity extends BaseFragment {
         return fragmentView;
     }
 
-    private int color(String key, int fallback) {
+    private int color(int key, int fallback) {
         try { return Theme.getColor(key); } catch (Exception ignored) { return fallback; }
     }
 
