@@ -1,176 +1,211 @@
 const express = require('express');
 const mysql = require('mysql2/promise');
-const cors = require('cors');
+const crypto = require('crypto');
 
 const app = express();
-app.use(express.json());
-app.use(cors());
+app.use(express.json({ limit: '32kb' }));
 
-// Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'spher777';
-
+const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 let pool;
+
 async function initDb() {
-    try {
-        if (process.env.DATABASE_URL) {
-            pool = mysql.createPool({
-                uri: process.env.DATABASE_URL,
-                ssl: { rejectUnauthorized: false }
-            });
-        } else {
-            pool = mysql.createPool({
-                host: process.env.DB_HOST || 'mysql-a4e6c33-dlyabiznesaokda-0d90.h.aivencloud.com',
-                user: process.env.DB_USER || 'avnadmin',
-                password: process.env.DB_PASSWORD,
-                database: process.env.DB_NAME || 'defaultdb',
-                port: process.env.DB_PORT || 21198,
-                ssl: { rejectUnauthorized: false }
-            });
-        }
-
-        console.log("Connected to Aiven MySQL database!");
-
-        await pool.query(`
-            CREATE TABLE IF NOT EXISTS spher_users (
-                user_id BIGINT PRIMARY KEY,
-                badge VARCHAR(50) DEFAULT NULL,
-                custom_status VARCHAR(100) DEFAULT NULL
-            );
-        `);
-        console.log("Table 'spher_users' is ready!");
-    } catch (err) {
-        console.error("Database initialization error:", err);
+    if (process.env.DATABASE_URL) {
+        pool = mysql.createPool({
+            uri: process.env.DATABASE_URL,
+            ssl: { rejectUnauthorized: false },
+            waitForConnections: true,
+            connectionLimit: 5
+        });
+    } else {
+        pool = mysql.createPool({
+            host: process.env.DB_HOST,
+            user: process.env.DB_USER || 'avnadmin',
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_NAME || 'defaultdb',
+            port: Number(process.env.DB_PORT || 21198),
+            ssl: { rejectUnauthorized: false },
+            waitForConnections: true,
+            connectionLimit: 5
+        });
     }
-}
-initDb();
 
-// Проверка работы сервера
-app.get('/', (req, res) => {
-    res.send('Spher Backend работает! Перейди на /admin для управления значками.');
-});
-
-// Визуальная веб-админка прямо по адресу /admin
-app.get('/admin', (req, res) => {
-    res.send(`
-    <!DOCTYPE html>
-    <html lang="ru">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Spher Admin</title>
-        <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-            .card { background: #1e293b; padding: 28px; border-radius: 16px; width: 100%; max-width: 360px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
-            h2 { margin-top: 0; text-align: center; color: #38bdf8; }
-            label { display: block; margin-top: 14px; font-size: 13px; color: #94a3b8; }
-            input, select, button { width: 100%; padding: 10px 12px; margin-top: 6px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; box-sizing: border-box; font-size: 14px; }
-            button { background: #0284c7; border: none; font-weight: bold; cursor: pointer; margin-top: 20px; transition: 0.2s; }
-            button:hover { background: #0369a1; }
-            #msg { margin-top: 15px; text-align: center; font-size: 14px; min-height: 20px; }
-        </style>
-    </head>
-    <body>
-        <div class="card">
-            <h2>👑 Spher Admin</h2>
-            <label>Пароль админа</label>
-            <input type="password" id="secret" placeholder="Введи секретный ключ" value="spher777">
-            
-            <label>ID пользователя (число)</label>
-            <input type="number" id="userId" placeholder="Например: 1" value="1">
-            
-            <label>Значок (Badge)</label>
-            <select id="badge">
-                <option value="crown">👑 Корона (crown)</option>
-                <option value="durov">☑️ Галочка (durov)</option>
-                <option value="major">💎 Мажор (major)</option>
-                <option value="">❌ Без значка</option>
-            </select>
-            
-            <label>Кастомный статус</label>
-            <input type="text" id="status" placeholder="Например: Поддержка" value="Поддержка">
-            
-            <button onclick="saveData()">Выдать значок</button>
-            <div id="msg"></div>
-        </div>
-
-        <script>
-            async function saveData() {
-                const msg = document.getElementById('msg');
-                msg.style.color = '#94a3b8';
-                msg.innerText = 'Сохранение...';
-                
-                const payload = {
-                    secret: document.getElementById('secret').value,
-                    user_id: document.getElementById('userId').value,
-                    badge: document.getElementById('badge').value || null,
-                    custom_status: document.getElementById('status').value || null
-                };
-
-                try {
-                    const res = await fetch('/api/admin/set', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                    const data = await res.json();
-                    if (res.ok && data.success) {
-                        msg.style.color = '#4ade80';
-                        msg.innerText = '✅ Успешно сохранено в Aiven!';
-                    } else {
-                        msg.style.color = '#f87171';
-                        msg.innerText = '❌ Ошибка: ' + (data.error || 'Неизвестно');
-                    }
-                } catch (e) {
-                    msg.style.color = '#f87171';
-                    msg.innerText = '❌ Ошибка сети';
-                }
-            }
-        </script>
-    </body>
-    </html>
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_users (
+            user_id BIGINT PRIMARY KEY,
+            badge VARCHAR(50) DEFAULT NULL,
+            custom_status VARCHAR(100) DEFAULT NULL
+        )
     `);
+    console.log("Spher user data table is ready.");
+}
+
+function isAdmin(req) {
+    if (!ADMIN_SECRET) return false;
+    const supplied = req.get('x-admin-secret') || '';
+    const expected = Buffer.from(ADMIN_SECRET);
+    const actual = Buffer.from(supplied);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+}
+
+app.get('/', (req, res) => {
+    res.send('Spher Backend работает. Панель управления: /admin');
 });
 
-// Эндпоинт для получения значка и статуса пользователя
+app.get('/admin', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.type('html').send(`<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Панель управления</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#eef2ff;display:grid;place-items:center;padding:22px}
+main{width:min(100%,480px);background:#151d32;border:1px solid #293653;border-radius:22px;padding:26px;box-shadow:0 24px 70px #0007}
+h1{font-size:23px;margin:0 0 7px}p{color:#9eacc8;line-height:1.5;margin:0 0 22px}
+label{display:block;font-size:13px;color:#bac6df;margin:16px 0 7px}
+input,select{width:100%;padding:13px 14px;border-radius:11px;border:1px solid #344360;background:#0d1426;color:#fff;font-size:15px;outline:none}
+input:focus,select:focus{border-color:#69a8ff}
+button{width:100%;padding:14px;border:0;border-radius:11px;background:#367cf6;color:white;font-weight:700;font-size:15px;margin-top:22px;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}#message{min-height:22px;margin:14px 0 0;font-size:14px}.hint{font-size:12px;color:#8292b3;margin-top:7px}
+</style>
+</head>
+<body>
+<main>
+<h1>Панель управления</h1>
+<p>Управление статусом и значком профиля Spher.</p>
+<label for="secret">Ключ администратора</label>
+<input id="secret" type="password" autocomplete="current-password" placeholder="Введи ключ из настроек сервера">
+<label for="userId">ID пользователя</label>
+<input id="userId" inputmode="numeric" placeholder="Например, 123456789">
+<label for="badge">Значок профиля</label>
+<select id="badge">
+<option value="">Без значка</option>
+<option value="crown">👑 Корона</option>
+<option value="durov">☑️ Галочка</option>
+<option value="major">💎 Мажор</option>
+</select>
+<label for="statusPreset">Статус профиля</label>
+<select id="statusPreset">
+<option value="">Без особого статуса</option>
+<option value="Поддержка">🛟 Поддержка</option>
+<option value="custom">Свой текст…</option>
+</select>
+<div id="customWrap" hidden>
+<label for="customStatus">Текст статуса</label>
+<input id="customStatus" maxlength="100" placeholder="Например: Команда Spher">
+</div>
+<div class="hint">Особый статус отображается вместо обычного текста «в сети» / времени последнего посещения в профиле.</div>
+<button id="save" type="button">Сохранить изменения</button>
+<div id="message" role="status" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+$('statusPreset').addEventListener('change', () => {
+  $('customWrap').hidden = $('statusPreset').value !== 'custom';
+});
+$('save').addEventListener('click', async () => {
+  const message = $('message');
+  const userId = $('userId').value.trim();
+  const secret = $('secret').value;
+  const preset = $('statusPreset').value;
+  const customStatus = preset === 'custom' ? $('customStatus').value.trim() : preset;
+  if (!/^\\d{1,20}$/.test(userId)) {
+    message.style.color = '#ff8585'; message.textContent = 'Укажи корректный числовой ID пользователя.'; return;
+  }
+  if (!secret) {
+    message.style.color = '#ff8585'; message.textContent = 'Введи ключ администратора.'; return;
+  }
+  if (preset === 'custom' && !customStatus) {
+    message.style.color = '#ff8585'; message.textContent = 'Введи текст статуса.'; return;
+  }
+  $('save').disabled = true;
+  message.style.color = '#b6c4df'; message.textContent = 'Сохранение…';
+  try {
+    const response = await fetch('/api/admin/set', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','X-Admin-Secret':secret},
+      body: JSON.stringify({
+        user_id: userId,
+        badge: $('badge').value || null,
+        custom_status: customStatus || null
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.error || 'Не удалось сохранить');
+    message.style.color = '#6ee7a0';
+    message.textContent = 'Изменения сохранены.';
+  } catch (error) {
+    message.style.color = '#ff8585';
+    message.textContent = error.message === 'Failed to fetch' ? 'Ошибка соединения с сервером.' : error.message;
+  } finally {
+    $('save').disabled = false;
+  }
+});
+</script>
+</body>
+</html>`);
+});
+
 app.get('/api/user/:id', async (req, res) => {
-    try {
-        const userId = req.params.id;
-        const [rows] = await pool.query('SELECT badge, custom_status FROM spher_users WHERE user_id = ?', [userId]);
-        
-        if (rows.length > 0) {
-            res.json(rows[0]);
-        } else {
-            res.json({ badge: null, custom_status: null });
-        }
-    } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Database error' });
+    if (!/^\\d{1,20}$/.test(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid user ID' });
     }
-});
-
-// Эндпоинт для админки (сохранение значка/статуса)
-app.post('/api/admin/set', async (req, res) => {
     try {
-        const { secret, user_id, badge, custom_status } = req.body;
-        
-        if (secret !== ADMIN_SECRET) {
-            return res.status(403).json({ error: 'Неверный пароль админа' });
-        }
-
-        await pool.query(
-            `INSERT INTO spher_users (user_id, badge, custom_status) 
-             VALUES (?, ?, ?) 
-             ON DUPLICATE KEY UPDATE badge = ?, custom_status = ?`,
-            [user_id, badge, custom_status, badge, custom_status]
+        const [rows] = await pool.query(
+            'SELECT badge, custom_status FROM spher_users WHERE user_id = ?',
+            [req.params.id]
         );
-        res.json({ success: true, message: 'Updated successfully' });
+        res.json(rows[0] || { badge: null, custom_status: null });
     } catch (err) {
-        console.error(err);
+        console.error('User data lookup failed:', err.message);
         res.status(500).json({ error: 'Database error' });
     }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-    console.log(`Spher Backend is running on port ${PORT}`);
+app.post('/api/admin/set', async (req, res) => {
+    if (!ADMIN_SECRET) {
+        return res.status(503).json({ error: 'Admin access is not configured on the server' });
+    }
+    if (!isAdmin(req)) {
+        return res.status(403).json({ error: 'Неверный ключ администратора' });
+    }
+
+    const { user_id, badge = null, custom_status = null } = req.body || {};
+    if (typeof user_id !== 'string' && typeof user_id !== 'number') {
+        return res.status(400).json({ error: 'Укажи ID пользователя' });
+    }
+    const normalizedId = String(user_id);
+    if (!/^\\d{1,20}$/.test(normalizedId)) {
+        return res.status(400).json({ error: 'Некорректный ID пользователя' });
+    }
+    if (badge !== null && !['crown', 'durov', 'major'].includes(badge)) {
+        return res.status(400).json({ error: 'Недопустимый значок' });
+    }
+    if (custom_status !== null && (typeof custom_status !== 'string' || custom_status.length > 100)) {
+        return res.status(400).json({ error: 'Статус должен содержать не более 100 символов' });
+    }
+
+    try {
+        await pool.query(
+            `INSERT INTO spher_users (user_id, badge, custom_status)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE badge = VALUES(badge), custom_status = VALUES(custom_status)`,
+            [normalizedId, badge, custom_status]
+        );
+        res.json({ success: true });
+    } catch (err) {
+        console.error('Admin update failed:', err.message);
+        res.status(500).json({ error: 'Database error' });
+    }
+});
+
+const PORT = Number(process.env.PORT || 3000);
+initDb().then(() => {
+    app.listen(PORT, () => console.log(`Spher Backend is running on port ${PORT}`));
+}).catch(err => {
+    console.error('Database initialization failed:', err);
+    process.exit(1);
 });
