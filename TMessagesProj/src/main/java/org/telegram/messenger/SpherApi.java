@@ -218,6 +218,98 @@ public class SpherApi {
         });
     }
 
+    /** Запрос кода по телефону (собственная авторизация Spher) */
+    public static void requestAuthCode(String phone, AuthCallback callback) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(BASE_URL + "/api/auth/request-code");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setRequestProperty("Accept", "application/json");
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                StringBuilder body = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) body.append(line);
+                    }
+                }
+                JSONObject json = parseApiJson(body.toString(), status, "/api/auth/request-code");
+                if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
+                    throw new Exception(json.optString("error", "Не удалось запросить код"));
+                }
+                String debugCode = json.optString("debug_code", null);
+                if (debugCode != null && !debugCode.isEmpty()) {
+                    mainHandler.post(() -> callback.onError("DEBUG_CODE:" + debugCode));
+                } else {
+                    mainHandler.post(() -> callback.onSuccess(new SpherAuthData(null, 0, null, null)));
+                }
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    /** Проверка кода + регистрация/вход */
+    public static void verifyAuthCode(String phone, String code, String displayName, AuthCallback callback) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(BASE_URL + "/api/auth/verify-code");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setRequestProperty("Accept", "application/json");
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                payload.put("code", code == null ? "" : code.trim());
+                if (displayName != null && !displayName.isEmpty()) payload.put("display_name", displayName);
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                StringBuilder body = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) body.append(line);
+                    }
+                }
+                JSONObject json = parseApiJson(body.toString(), status, "/api/auth/verify-code");
+                if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
+                    throw new Exception(json.optString("error", "Не удалось войти"));
+                }
+                SpherAuthData data = new SpherAuthData(
+                        json.optString("spher_number", "+" + json.optString("user_id", "")),
+                        json.optLong("stars_balance", 0),
+                        json.optString("premium_until", null),
+                        json.optString("session_token", "")
+                );
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
 
     public interface ChatsCallback { void onSuccess(java.util.List<SpherChat> chats); void onError(String error); }
     public interface MessagesCallback { void onSuccess(java.util.List<SpherMessage> messages); void onError(String error); }
