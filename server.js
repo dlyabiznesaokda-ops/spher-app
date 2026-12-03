@@ -125,8 +125,8 @@ async function issueSpherCode(chatId, telegramUserId, username) {
         'INSERT INTO spher_auth_codes (telegram_user_id, code_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))',
         [String(telegramUserId), hashSecret(code)]
     );
-    const greeting = 'Добро пожаловать в Spher!\\n\\nТвой одноразовый код входа: ' + code +
-        '\\n\\nВведи его в приложении Spher. Код действует 10 минут и может быть использован один раз.\\nНикому не отправляй этот код.';
+    const greeting = 'Добро пожаловать в Spher!\n\nТвой одноразовый код входа: ' + code +
+        '\n\nВведи его в приложении Spher. Код действует 10 минут и может быть использован один раз.\nНикому не отправляй этот код.';
     await telegramCall('sendMessage', { chat_id: chatId, text: greeting });
 }
 
@@ -134,7 +134,7 @@ async function handleSpherBotUpdate(update) {
     const message = update.message;
     if (!message || !message.chat || !message.from || typeof message.text !== 'string') return;
     if (message.chat.type !== 'private') return;
-    const command = message.text.trim().split(/\\s+/)[0].toLowerCase();
+    const command = message.text.trim().split(/\s+/)[0].toLowerCase();
     if (command === '/start' || command === '/start@spherauthbot') {
         await issueSpherCode(message.chat.id, message.from.id, message.from.username || null);
     } else if (command === '/help' || command === '/help@spherauthbot') {
@@ -173,7 +173,7 @@ async function pollSpherBot() {
 
 app.post('/api/auth/redeem', async (req, res) => {
     const code = String(req.body?.code || '').trim();
-    if (!/^\\d{6}$/.test(code)) return res.status(400).json({ error: 'Введи шестизначный код из @SpherAuthBot' });
+    if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Введи шестизначный код из @SpherAuthBot' });
     const connection = await pool.getConnection();
     try {
         await connection.beginTransaction();
