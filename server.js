@@ -425,7 +425,7 @@ app.post('/api/admin/set', async (req, res) => {
     try {
         const { secret, user_id, badge, custom_status } = req.body;
         
-        if (secret !== ADMIN_SECRET) {
+        if (!ADMIN_SECRET || secret !== ADMIN_SECRET) {
             return res.status(403).json({ error: 'Неверный пароль админа' });
         }
 
