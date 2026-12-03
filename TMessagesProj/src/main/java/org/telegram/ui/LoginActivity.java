@@ -2098,6 +2098,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     "\nSpher Stars: " + data.starsBalance +
                     "\nSpher Premium: " + (TextUtils.isEmpty(data.premiumUntil) || "null".equals(data.premiumUntil) ? "не активен" : data.premiumUntil));
             messageView.setText("Авторизация Spher подтверждена сервером.");
+            accountView.setText(accountView.getText() + "\n\nНажми здесь, чтобы открыть чаты Spher.");
+            accountView.setClickable(true);
+            accountView.setOnClickListener(v -> LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true));
         }
 
         @Override
