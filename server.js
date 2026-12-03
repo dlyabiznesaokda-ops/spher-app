@@ -53,11 +53,188 @@ async function initDb() {
             );
         `);
         console.log("Table 'spher_nft_gifts' is ready!");
+
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_accounts (
+                user_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                telegram_user_id BIGINT NOT NULL UNIQUE,
+                telegram_username VARCHAR(64) NULL,
+                stars_balance BIGINT NOT NULL DEFAULT 1500,
+                premium_until DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                AUTO_INCREMENT = 888000001
+            );
+        `);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_auth_codes (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                telegram_user_id BIGINT NOT NULL,
+                code_hash CHAR(64) NOT NULL,
+                expires_at DATETIME NOT NULL,
+                used_at DATETIME NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_spher_auth_code (code_hash),
+                INDEX idx_spher_auth_tg (telegram_user_id)
+            );
+        `);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_sessions (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                token_hash CHAR(64) NOT NULL UNIQUE,
+                expires_at DATETIME NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_spher_session_user (user_id)
+            );
+        `);
+        console.log("Spher account/auth tables are ready!");
     } catch (err) {
         console.error("Database initialization error:", err);
     }
 }
-initDb();
+initDb().then(() => pollSpherBot());
+
+
+// Spher account registration: a one-time code is delivered by @SpherAuthBot.
+// The raw code and session token are never stored in the database.
+const crypto = require('crypto');
+const hashSecret = value => crypto.createHash('sha256').update(String(value)).digest('hex');
+const makeCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+let telegramUpdateOffset = 0;
+let telegramPollingStarted = false;
+
+async function telegramCall(method, body) {
+    const token = process.env.SPHER_BOT_TOKEN;
+    if (!token) throw new Error('SPHER_BOT_TOKEN is not configured');
+    const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.description || 'Telegram Bot API error');
+    return data.result;
+}
+
+async function issueSpherCode(chatId, telegramUserId, username) {
+    const code = makeCode();
+    await pool.query(
+        'UPDATE spher_auth_codes SET used_at = NOW() WHERE telegram_user_id = ? AND used_at IS NULL',
+        [String(telegramUserId)]
+    );
+    await pool.query(
+        'INSERT INTO spher_auth_codes (telegram_user_id, code_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))',
+        [String(telegramUserId), hashSecret(code)]
+    );
+    const greeting = 'Добро пожаловать в Spher!\\n\\nТвой одноразовый код входа: ' + code +
+        '\\n\\nВведи его в приложении Spher. Код действует 10 минут и может быть использован один раз.\\nНикому не отправляй этот код.';
+    await telegramCall('sendMessage', { chat_id: chatId, text: greeting });
+}
+
+async function handleSpherBotUpdate(update) {
+    const message = update.message;
+    if (!message || !message.chat || !message.from || typeof message.text !== 'string') return;
+    if (message.chat.type !== 'private') return;
+    const command = message.text.trim().split(/\\s+/)[0].toLowerCase();
+    if (command === '/start' || command === '/start@spherauthbot') {
+        await issueSpherCode(message.chat.id, message.from.id, message.from.username || null);
+    } else if (command === '/help' || command === '/help@spherauthbot') {
+        await telegramCall('sendMessage', {
+            chat_id: message.chat.id,
+            text: 'Для входа в Spher отправь /start. Бот выдаст одноразовый код, который нужно ввести в приложении.'
+        });
+    }
+}
+
+async function pollSpherBot() {
+    if (telegramPollingStarted || !process.env.SPHER_BOT_TOKEN) return;
+    telegramPollingStarted = true;
+    console.log('SpherAuthBot polling is enabled.');
+    while (true) {
+        try {
+            const updates = await telegramCall('getUpdates', {
+                offset: telegramUpdateOffset,
+                timeout: 25,
+                allowed_updates: ['message']
+            });
+            for (const update of updates) {
+                telegramUpdateOffset = Math.max(telegramUpdateOffset, update.update_id + 1);
+                try {
+                    await handleSpherBotUpdate(update);
+                } catch (error) {
+                    console.error('SpherAuthBot update failed:', error.message);
+                }
+            }
+        } catch (error) {
+            console.error('SpherAuthBot polling error:', error.message);
+            await new Promise(resolve => setTimeout(resolve, 5000));
+        }
+    }
+}
+
+app.post('/api/auth/redeem', async (req, res) => {
+    const code = String(req.body?.code || '').trim();
+    if (!/^\\d{6}$/.test(code)) return res.status(400).json({ error: 'Введи шестизначный код из @SpherAuthBot' });
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [codes] = await connection.query(
+            'SELECT id, telegram_user_id FROM spher_auth_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > NOW() ORDER BY id DESC LIMIT 1 FOR UPDATE',
+            [hashSecret(code)]
+        );
+        if (!codes.length) {
+            await connection.rollback();
+            return res.status(401).json({ error: 'Код неверный, уже использован или истёк. Отправь /start боту и получи новый.' });
+        }
+        const authCode = codes[0];
+        await connection.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE id = ?', [authCode.id]);
+        await connection.query(
+            'INSERT IGNORE INTO spher_accounts (telegram_user_id) VALUES (?)',
+            [String(authCode.telegram_user_id)]
+        );
+        const [accounts] = await connection.query(
+            'SELECT user_id, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
+            [String(authCode.telegram_user_id)]
+        );
+        if (!accounts.length) throw new Error('Could not create Spher account');
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        await connection.query(
+            'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))',
+            [accounts[0].user_id, hashSecret(sessionToken)]
+        );
+        await connection.commit();
+        res.json({
+            success: true,
+            user_id: String(accounts[0].user_id),
+            stars_balance: Number(accounts[0].stars_balance),
+            premium_until: accounts[0].premium_until,
+            session_token: sessionToken
+        });
+    } catch (error) {
+        await connection.rollback();
+        console.error('Spher auth redeem error:', error);
+        res.status(500).json({ error: 'Ошибка регистрации. Попробуй позже.' });
+    } finally {
+        connection.release();
+    }
+});
+
+app.get('/api/auth/me', async (req, res) => {
+    try {
+        const authorization = String(req.get('authorization') || '');
+        const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+        if (!token) return res.status(401).json({ error: 'Требуется вход' });
+        const [rows] = await pool.query(
+            'SELECT a.user_id, a.stars_balance, a.premium_until FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
+            [hashSecret(token)]
+        );
+        if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
+        res.json({ success: true, user_id: String(rows[0].user_id), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+    } catch (error) {
+        console.error('Spher auth session error:', error);
+        res.status(500).json({ error: 'Ошибка базы данных' });
+    }
+});
 
 // Проверка работы сервера
 app.get('/', (req, res) => {
