@@ -114,7 +114,7 @@ app.get('/admin', (req, res) => {
 :root{color-scheme:dark;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#eef2ff;display:grid;place-items:center;padding:22px}
 main{width:min(100%,480px);background:#151d32;border:1px solid #293653;border-radius:22px;padding:26px;box-shadow:0 24px 70px #0007}
-h1{font-size:23px;margin:0 0 7px}p{color:#9eacc8;line-height:1.5;margin:0 0 22px}
+h1{font-size:23px;margin:0 0 7px}p{color:#9eacc8;line-height:1.5;margin:0 0 22px}a{color:#8db9ff}
 label{display:block;font-size:13px;color:#bac6df;margin:16px 0 7px}
 input,select{width:100%;padding:13px 14px;border-radius:11px;border:1px solid #344360;background:#0d1426;color:#fff;font-size:15px;outline:none}
 input:focus,select:focus{border-color:#69a8ff}
@@ -125,7 +125,7 @@ button:disabled{opacity:.6;cursor:wait}#message{min-height:22px;margin:14px 0 0;
 <body>
 <main>
 <h1>Панель управления</h1>
-<p>Управление статусом и значком профиля Spher.</p>
+<p>Управление статусом и значком профиля Spher.</p>\n<p><a href="/admin/nft">✨ Открыть NFT Studio — коллекции, выпуск и история владельцев</a></p>
 <label for="secret">Ключ администратора</label>
 <input id="secret" type="password" autocomplete="current-password" placeholder="Введи ключ из настроек сервера">
 <label for="userId">ID пользователя</label>
