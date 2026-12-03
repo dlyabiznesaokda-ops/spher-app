@@ -146,9 +146,20 @@ async function handleSpherBotUpdate(update) {
 }
 
 async function pollSpherBot() {
-    if (telegramPollingStarted || !process.env.SPHER_BOT_TOKEN) return;
+    if (telegramPollingStarted) return;
+    if (!process.env.SPHER_BOT_TOKEN) {
+        console.error('SpherAuthBot is disabled: SPHER_BOT_TOKEN is missing.');
+        return;
+    }
     telegramPollingStarted = true;
-    console.log('SpherAuthBot polling is enabled.');
+    try {
+        // getUpdates does not work while a webhook is configured. Clear the
+        // webhook but preserve queued updates so /start can be processed here.
+        await telegramCall('deleteWebhook', { drop_pending_updates: false });
+        console.log('SpherAuthBot polling started; bot token is configured.');
+    } catch (error) {
+        console.error('SpherAuthBot startup check failed:', error.message);
+    }
     while (true) {
         try {
             const updates = await telegramCall('getUpdates', {
