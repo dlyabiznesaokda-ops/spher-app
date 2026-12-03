@@ -104,6 +104,41 @@ function createNftRouter({ getPool, adminSecret }) {
     }
   });
 
+  router.post('/collections/:id/instances/:instanceId/transfer', requireAdmin, async (req, res) => {
+    const collectionId = Number(req.params.id);
+    const instanceId = Number(req.params.instanceId);
+    const newOwner = req.body?.owner_user_id == null || req.body.owner_user_id === '' ? null : String(req.body.owner_user_id);
+    if (!Number.isSafeInteger(collectionId) || collectionId < 1 || !Number.isSafeInteger(instanceId) || instanceId < 1) return res.status(400).json({ error: 'Некорректный NFT-экземпляр' });
+    if (newOwner !== null && !validId(newOwner)) return res.status(400).json({ error: 'Некорректный ID владельца' });
+    const connection = await getPool().getConnection();
+    try {
+      await connection.beginTransaction();
+      const [rows] = await connection.query(
+        'SELECT i.id, i.owner_user_id, c.marketplace_enabled FROM spher_nft_instances i JOIN spher_nft_collections c ON c.id=i.collection_id WHERE i.id=? AND i.collection_id=? FOR UPDATE',
+        [instanceId, collectionId]
+      );
+      if (!rows.length) {
+        await connection.rollback();
+        return res.status(404).json({ error: 'Экземпляр NFT не найден' });
+      }
+      const oldOwner = rows[0].owner_user_id == null ? null : String(rows[0].owner_user_id);
+      const status = newOwner !== null ? 'owned' : (rows[0].marketplace_enabled ? 'listed' : 'unassigned');
+      await connection.query('UPDATE spher_nft_instances SET owner_user_id=?, status=? WHERE id=?', [newOwner, status, instanceId]);
+      await connection.query(
+        'INSERT INTO spher_nft_history (instance_id, action, from_user_id, to_user_id, actor) VALUES (?, ?, ?, ?, "admin")',
+        [instanceId, newOwner === null ? 'listed' : (oldOwner === null ? 'assigned' : 'transferred'), oldOwner, newOwner]
+      );
+      await connection.commit();
+      res.json({ success: true, owner_user_id: newOwner, status });
+    } catch (err) {
+      await connection.rollback();
+      console.error('NFT owner update failed:', err.message);
+      res.status(500).json({ error: 'Не удалось обновить владельца NFT' });
+    } finally {
+      connection.release();
+    }
+  });
+
   router.get('/collections/:id/history', requireAdmin, async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Некорректная коллекция' });
