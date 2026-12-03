@@ -7,7 +7,9 @@ app.use(express.json({ limit: '12mb' }));
 app.use(cors());
 
 // Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET || ''; // Admin APIs fail closed until Render secret is configured.
+const OWNER_SECRET = process.env.OWNER_SECRET || process.env.ADMIN_SECRET || ''; // Backward-compatible owner key.
+const ADMIN_STAFF_SECRET = process.env.ADMIN_STAFF_SECRET || '';
+const SUPPORT_SECRET = process.env.SUPPORT_SECRET || '';
 
 let pool;
 async function initDb() {
@@ -427,8 +429,8 @@ app.post('/api/admin/set', async (req, res) => {
     try {
         const { secret, user_id, badge, custom_status } = req.body;
         
-        if (!ADMIN_SECRET || secret !== ADMIN_SECRET) {
-            return res.status(403).json({ error: 'Неверный пароль админа' });
+        if (!['owner', 'admin'].includes(roleOf(req, secret))) {
+            return res.status(403).json({ error: 'Недостаточно прав: требуется владелец или администратор' });
         }
 
         await pool.query(
@@ -491,14 +493,14 @@ el('secret').addEventListener('change',loadGifts);
 
 // Spher account administration. All mutations require ADMIN_SECRET and are audited.
 app.get('/api/admin/accounts', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin', 'support'])) return;
     try {
         const [items] = await pool.query('SELECT user_id AS internal_user_id, telegram_user_id, telegram_username, spher_number, admin_number, stars_balance, premium_until, created_at FROM spher_accounts ORDER BY created_at DESC LIMIT 500');
         res.json({ items: items.map(x => ({ ...x, user_id: String(x.internal_user_id), spher_id: '+' + String(x.spher_number), number: x.admin_number ? '+' + String(x.admin_number) : '+' + String(x.spher_number), stars_balance: Number(x.stars_balance) })) });
     } catch (e) { console.error(e); res.status(500).json({ error: 'Не удалось загрузить пользователей' }); }
 });
 app.post('/api/admin/account/number', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner'])) return;
     const userId = String(req.body?.user_id || '').trim();
     if (!/^\d+$/.test(userId)) return res.status(400).json({ error: 'Укажи внутренний ID пользователя' });
     const conn = await pool.getConnection();
@@ -516,7 +518,7 @@ app.post('/api/admin/account/number', async (req, res) => {
     finally { conn.release(); }
 });
 app.post('/api/admin/account/stars', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin'])) return;
     const userId = String(req.body?.user_id || '').trim(); const amount = Number(req.body?.amount);
     if (!/^\d+$/.test(userId) || !Number.isSafeInteger(amount) || amount < -1000000000 || amount > 1000000000) return res.status(400).json({error:'Некорректный ID или сумма'});
     try {
@@ -527,7 +529,7 @@ app.post('/api/admin/account/stars', async (req, res) => {
     } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить баланс'});}
 });
 app.post('/api/admin/account/premium', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin'])) return;
     const userId = String(req.body?.user_id || '').trim(); const days = Number(req.body?.days);
     if (!/^\d+$/.test(userId) || !Number.isInteger(days) || days < 0 || days > 36500) return res.status(400).json({error:'Некорректный ID или срок'});
     try {
@@ -538,18 +540,38 @@ app.post('/api/admin/account/premium', async (req, res) => {
     } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить Premium'});}
 });
 app.get('/api/admin/audit', async (req,res)=>{
-    if(!isAdmin(req)) return res.status(403).json({error:'Доступ запрещён'});
+    if(!requireRole(req, res, ['owner', 'admin', 'support'])) return;
     try { const [items]=await pool.query('SELECT id,action,target_user_id,details,created_at FROM spher_admin_audit ORDER BY id DESC LIMIT 200'); res.json({items}); }
     catch(e){console.error(e);res.status(500).json({error:'Не удалось загрузить журнал'});}
 });
 
-// NFT metadata and protected administration API.
-function isAdmin(req) {
-    const supplied = req.get('x-admin-secret') || req.body?.secret;
-    return Boolean(ADMIN_SECRET && supplied && supplied === ADMIN_SECRET);
+// Role-based admin access. Owner keeps the legacy ADMIN_SECRET as a fallback.
+function roleOf(req, explicitSecret) {
+    const supplied = String(explicitSecret || req.get('x-admin-secret') || req.body?.secret || '');
+    if (!supplied) return null;
+    if (OWNER_SECRET && supplied === OWNER_SECRET) return 'owner';
+    if (ADMIN_STAFF_SECRET && supplied === ADMIN_STAFF_SECRET) return 'admin';
+    if (SUPPORT_SECRET && supplied === SUPPORT_SECRET) return 'support';
+    return null;
 }
+function requireRole(req, res, allowed) {
+    const role = roleOf(req);
+    if (!role || !allowed.includes(role)) {
+        res.status(403).json({ error: 'Доступ запрещён: недостаточно прав' });
+        return false;
+    }
+    return true;
+}
+function isAdmin(req) {
+    return Boolean(roleOf(req));
+}
+app.get('/api/admin/session', (req, res) => {
+    const role = roleOf(req);
+    if (!role) return res.status(403).json({ error: 'Неверный ключ доступа' });
+    res.json({ success: true, role });
+});
 app.get('/api/admin/nfts', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin'])) return;
     try {
         const [items] = await pool.query('SELECT id, name, description, issued_by, created_at, image_mime, animation_mime FROM spher_nft_gifts ORDER BY id DESC');
         res.json({ items: items.map(x => ({ ...x, image_url: '/api/nft/' + x.id + '/image', animation_url: x.animation_mime ? '/api/nft/' + x.id + '/animation' : null })) });
@@ -558,7 +580,7 @@ app.get('/api/admin/nfts', async (req, res) => {
     }
 });
 app.post('/api/admin/nfts', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin'])) return;
     try {
         const { name, description, issued_by, image_base64, image_mime, animation_base64, animation_mime } = req.body;
         const allowedImage = ['image/png', 'image/jpeg', 'image/webp'];
@@ -584,7 +606,7 @@ app.post('/api/admin/nfts', async (req, res) => {
     }
 });
 app.delete('/api/admin/nfts/:id', async (req, res) => {
-    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    if (!requireRole(req, res, ['owner', 'admin'])) return;
     try {
         await pool.query('DELETE FROM spher_nft_gifts WHERE id = ?', [req.params.id]);
         res.json({ success: true });
