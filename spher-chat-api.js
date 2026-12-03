@@ -1,0 +1,264 @@
+'use strict';
+
+module.exports = async function installSpherChatApi(app, pool, hashSecret) {
+    await pool.query(\`
+        CREATE TABLE IF NOT EXISTS spher_chats (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            chat_type ENUM('direct','group','channel') NOT NULL DEFAULT 'direct',
+            title VARCHAR(160) NULL,
+            direct_low BIGINT NULL,
+            direct_high BIGINT NULL,
+            created_by BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_spher_direct_pair (direct_low, direct_high),
+            INDEX idx_spher_chat_created (created_at)
+        )
+    \`);
+    await pool.query(\`
+        CREATE TABLE IF NOT EXISTS spher_chat_members (
+            chat_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            role ENUM('owner','admin','member') NOT NULL DEFAULT 'member',
+            joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (chat_id, user_id),
+            INDEX idx_spher_member_user (user_id)
+        )
+    \`);
+    await pool.query(\`
+        CREATE TABLE IF NOT EXISTS spher_messages (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            chat_id BIGINT NOT NULL,
+            sender_id BIGINT NOT NULL,
+            body TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_spher_messages_chat (chat_id, id),
+            INDEX idx_spher_messages_sender (sender_id)
+        )
+    \`);
+
+    async function authenticatedUser(req, res) {
+        const header = String(req.get('authorization') || '');
+        const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+        if (!token) {
+            res.status(401).json({ error: 'Требуется вход в Spher' });
+            return null;
+        }
+        const [rows] = await pool.query(
+            \`SELECT a.user_id, a.spher_number, a.admin_number
+             FROM spher_sessions s
+             JOIN spher_accounts a ON a.user_id = s.user_id
+             WHERE s.token_hash = ? AND s.expires_at > NOW()
+             LIMIT 1\`,
+            [hashSecret(token)]
+        );
+        if (!rows.length) {
+            res.status(401).json({ error: 'Сессия Spher истекла. Войди снова.' });
+            return null;
+        }
+        return rows[0];
+    }
+
+    async function requireMembership(chatId, userId) {
+        const [rows] = await pool.query(
+            'SELECT role FROM spher_chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1',
+            [chatId, userId]
+        );
+        return rows[0] || null;
+    }
+
+    app.get('/api/chats', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [items] = await pool.query(
+                \`SELECT c.id, c.chat_type, c.title, c.created_at,
+                        (SELECT m.body FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
+                        (SELECT m.created_at FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+                        (SELECT COALESCE(a.admin_number, a.spher_number) FROM spher_chat_members other
+                         JOIN spher_accounts a ON a.user_id = other.user_id
+                         WHERE other.chat_id = c.id AND other.user_id <> ? LIMIT 1) AS peer_spher_number
+                 FROM spher_chats c
+                 JOIN spher_chat_members mine ON mine.chat_id = c.id AND mine.user_id = ?
+                 ORDER BY COALESCE(last_message_at, c.created_at) DESC
+                 LIMIT 200\`,
+                [user.user_id, user.user_id]
+            );
+            res.json({ success: true, items });
+        } catch (error) {
+            console.error('Spher chats list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить чаты' });
+        }
+    });
+
+    app.post('/api/chats/direct', async (req, res) => {
+        const peerNumber = String(req.body?.peer_spher_number || '').replace(/^\+/, '').trim();
+        if (!/^\d{9,15}$/.test(peerNumber)) return res.status(400).json({ error: 'Укажи корректный номер Spher' });
+        const conn = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [peers] = await conn.query(
+                'SELECT user_id, COALESCE(admin_number, spher_number) AS display_number FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+                [peerNumber, peerNumber]
+            );
+            if (!peers.length) return res.status(404).json({ error: 'Пользователь Spher не найден' });
+            const peerId = Number(peers[0].user_id);
+            if (peerId === Number(user.user_id)) return res.status(400).json({ error: 'Нельзя создать чат с самим собой' });
+            const low = Math.min(Number(user.user_id), peerId);
+            const high = Math.max(Number(user.user_id), peerId);
+            await conn.beginTransaction();
+            let [chats] = await conn.query(
+                'SELECT id FROM spher_chats WHERE chat_type = ? AND direct_low = ? AND direct_high = ? LIMIT 1 FOR UPDATE',
+                ['direct', low, high]
+            );
+            let chatId;
+            if (chats.length) {
+                chatId = chats[0].id;
+            } else {
+                const [created] = await conn.query(
+                    'INSERT INTO spher_chats (chat_type, direct_low, direct_high, created_by) VALUES (?,?,?,?)',
+                    ['direct', low, high, user.user_id]
+                );
+                chatId = created.insertId;
+                await conn.query(
+                    'INSERT INTO spher_chat_members (chat_id, user_id, role) VALUES (?,?,?),(?,?,?)',
+                    [chatId, low, 'member', chatId, high, 'member']
+                );
+            }
+            await conn.commit();
+            res.status(200).json({ success: true, chat_id: String(chatId), peer_spher_number: '+' + String(peers[0].display_number) });
+        } catch (error) {
+            await conn.rollback();
+            console.error('Spher direct chat create error:', error);
+            res.status(500).json({ error: 'Не удалось создать диалог' });
+        } finally {
+            conn.release();
+        }
+    });
+
+    app.get('/api/chats/:chatId/messages', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId);
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+            const before = String(req.query.before || '');
+            const params = [chatId];
+            let where = 'chat_id = ?';
+            if (before && /^\d+$/.test(before)) {
+                where += ' AND id < ?';
+                params.push(before);
+            }
+            params.push(limit);
+            const [items] = await pool.query(
+                \`SELECT id, chat_id, sender_id, body, created_at
+                 FROM spher_messages WHERE ${where}
+                 ORDER BY id DESC LIMIT ?\`,
+                params
+            );
+            res.json({ success: true, items: items.reverse() });
+        } catch (error) {
+            console.error('Spher messages load error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить сообщения' });
+        }
+    });
+
+    app.post('/api/chats/:chatId/messages', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId);
+            const body = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!body || body.length > 10000) return res.status(400).json({ error: 'Сообщение должно содержать от 1 до 10000 символов' });
+            if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const [result] = await pool.query(
+                'INSERT INTO spher_messages (chat_id, sender_id, body) VALUES (?,?,?)',
+                [chatId, user.user_id, body]
+            );
+            const [items] = await pool.query(
+                'SELECT id, chat_id, sender_id, body, created_at FROM spher_messages WHERE id = ?',
+                [result.insertId]
+            );
+            res.status(201).json({ success: true, message: items[0] });
+        } catch (error) {
+            console.error('Spher message send error:', error);
+            res.status(500).json({ error: 'Не удалось отправить сообщение' });
+        }
+    });
+
+    async function createMultiUserChat(req, res, chatType) {
+        const conn = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const title = String(req.body?.title || '').trim();
+            const rawMembers = Array.isArray(req.body?.member_spher_numbers) ? req.body.member_spher_numbers : [];
+            if (!title || title.length > 160) return res.status(400).json({ error: 'Название должно содержать от 1 до 160 символов' });
+            if (rawMembers.length > 99) return res.status(400).json({ error: 'В одном чате может быть не более 100 участников' });
+            const numbers = [...new Set(rawMembers.map(x => String(x || '').replace(/^\+/, '').trim()).filter(x => /^\d{9,15}$/.test(x)))];
+            if (numbers.length !== rawMembers.length) return res.status(400).json({ error: 'Проверь номера участников Spher' });
+            const memberIds = [Number(user.user_id)];
+            if (numbers.length) {
+                const placeholders = numbers.map(() => '?').join(',');
+                const [accounts] = await conn.query(
+                    `SELECT user_id FROM spher_accounts WHERE spher_number IN (${placeholders}) OR admin_number IN (${placeholders})`,
+                    [...numbers, ...numbers]
+                );
+                if (accounts.length !== numbers.length) return res.status(404).json({ error: 'Один или несколько участников Spher не найдены' });
+                for (const account of accounts) memberIds.push(Number(account.user_id));
+            }
+            const uniqueIds = [...new Set(memberIds)];
+            await conn.beginTransaction();
+            const [created] = await conn.query(
+                'INSERT INTO spher_chats (chat_type, title, created_by) VALUES (?,?,?)',
+                [chatType, title, user.user_id]
+            );
+            const values = [];
+            const rows = uniqueIds.map((id, index) => {
+                values.push(created.insertId, id, index === 0 ? 'owner' : 'member');
+                return '(?,?,?)';
+            }).join(',');
+            await conn.query(
+                `INSERT INTO spher_chat_members (chat_id, user_id, role) VALUES ${rows}`,
+                values
+            );
+            await conn.commit();
+            res.status(201).json({ success: true, chat_id: String(created.insertId), chat_type: chatType, title, member_count: uniqueIds.length });
+        } catch (error) {
+            await conn.rollback();
+            console.error('Spher multi-user chat create error:', error);
+            res.status(500).json({ error: 'Не удалось создать чат' });
+        } finally {
+            conn.release();
+        }
+    }
+
+    app.post('/api/chats/group', (req, res) => createMultiUserChat(req, res, 'group'));
+    app.post('/api/chats/channel', (req, res) => createMultiUserChat(req, res, 'channel'));
+
+    app.get('/api/users/search', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const q = String(req.query.q || '').replace(/^\+/, '').trim();
+            if (!/^\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
+            const [items] = await pool.query(
+                \`SELECT user_id, spher_number, admin_number
+                 FROM spher_accounts
+                 WHERE (CAST(spher_number AS CHAR) LIKE ? OR CAST(admin_number AS CHAR) LIKE ?)
+                   AND user_id <> ?
+                 ORDER BY spher_number LIMIT 20\`,
+                [q + '%', q + '%', user.user_id]
+            );
+            res.json({ success: true, items: items.map(x => ({ spher_number: '+' + String(x.admin_number || x.spher_number) })) });
+        } catch (error) {
+            console.error('Spher user search error:', error);
+            res.status(500).json({ error: 'Не удалось выполнить поиск' });
+        }
+    });
+
+    console.log('Spher native chat API ready');
+};

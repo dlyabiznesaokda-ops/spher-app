@@ -1,6 +1,7 @@
 const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
+const installSpherChatApi = require('./spher-chat-api');
 
 const app = express();
 app.use(express.json({ limit: '12mb' }));
@@ -105,6 +106,7 @@ async function initDb() {
         // including databases where the accounts table already existed.
         await pool.query('ALTER TABLE spher_accounts AUTO_INCREMENT = 888000001');
         console.log("Spher account/auth tables are ready (public numbers start at +222000001; +888 is admin-only)!");
+        await installSpherChatApi(app, pool, hashSecret);
     } catch (err) {
         console.error("Database initialization error:", err);
     }

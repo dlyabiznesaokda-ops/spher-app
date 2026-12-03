@@ -1964,6 +1964,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         private TextView messageView;
         private TextView accountView;
         private boolean requestRunning;
+        private boolean chatsOpened;
         private final android.content.SharedPreferences prefs;
 
         SpherLoginView(Context context) {
@@ -2098,6 +2099,12 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     "\nSpher Stars: " + data.starsBalance +
                     "\nSpher Premium: " + (TextUtils.isEmpty(data.premiumUntil) || "null".equals(data.premiumUntil) ? "не активен" : data.premiumUntil));
             messageView.setText("Авторизация Spher подтверждена сервером.");
+            accountView.setText(accountView.getText() + "\n\nОткрываем чаты Spher…");
+            accountView.setClickable(false);
+            if (!chatsOpened) {
+                chatsOpened = true;
+                LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true);
+            }
         }
 
         @Override
