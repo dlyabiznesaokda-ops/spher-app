@@ -125,7 +125,8 @@ button:disabled{opacity:.6;cursor:wait}#message{min-height:22px;margin:14px 0 0;
 <body>
 <main>
 <h1>Панель управления</h1>
-<p>Управление статусом и значком профиля Spher.</p>\n<p><a href="/admin/nft">✨ Открыть NFT Studio — коллекции, выпуск и история владельцев</a></p>
+<p>Управление статусом и значком профиля Spher.</p>
+<p><a href="/admin/nft">✨ Открыть NFT Studio — коллекции, выпуск и история владельцев</a></p>
 <label for="secret">Ключ администратора</label>
 <input id="secret" type="password" autocomplete="current-password" placeholder="Введи ключ из настроек сервера">
 <label for="userId">ID пользователя</label>
