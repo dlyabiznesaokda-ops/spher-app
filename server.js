@@ -61,9 +61,8 @@ async function initDb() {
                 telegram_username VARCHAR(64) NULL,
                 stars_balance BIGINT NOT NULL DEFAULT 1500,
                 premium_until DATETIME NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                AUTO_INCREMENT = 888000001
-            );
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) AUTO_INCREMENT = 888000001;
         `);
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_auth_codes (
