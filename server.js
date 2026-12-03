@@ -325,6 +325,7 @@ app.get('/admin', (req, res) => {
     <body>
         <div class="card">
             <h2>👑 Spher Admin</h2>
+            <p><a style="color:#7dd3fc" href="/admin/manage">Открыть управление аккаунтами, номерами, Stars и Premium →</a></p>
             <label>Пароль админа</label>
             <input type="password" id="secret" placeholder="Введи секретный ключ" >
             
@@ -385,6 +386,24 @@ app.get('/admin', (req, res) => {
 });
 
 // Эндпоинт для получения значка и статуса пользователя
+
+app.get('/admin/manage', (req, res) => {
+ res.type('html').send(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Spher Admin — Accounts</title>
+ <style>body{margin:0;background:#0b1220;color:#eef4ff;font:15px system-ui;padding:20px}main{max-width:1000px;margin:auto}section{background:#17243a;padding:18px;border-radius:14px;margin:14px 0}input,button{padding:10px;border-radius:8px;border:1px solid #38506d;background:#0d192b;color:white;margin:4px}button{background:#168bd2;border:0;cursor:pointer}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:9px;border-bottom:1px solid #38506d}#msg{white-space:pre-wrap}</style>
+ <main><h1>Spher Admin · Аккаунты</h1><p><a href="/admin" style="color:#7dd3fc">← Назад</a> · <a href="/admin/nft" style="color:#7dd3fc">NFT</a></p>
+ <section><label>Секрет администратора <input id="secret" type="password" autocomplete="current-password"></label><button onclick="load()">Войти / обновить список</button><div id="msg"></div></section>
+ <section><h2>Пользователи</h2><div style="overflow:auto"><table><thead><tr><th>Spher ID</th><th>Telegram ID</th><th>Баланс</th><th>Premium</th><th>Управление</th></tr></thead><tbody id="users"></tbody></table></div></section>
+ <section><h2>Действия с пользователем</h2><input id="uid" placeholder="Внутренний ID аккаунта"><input id="stars" type="number" placeholder="Изменение Stars (+/-)"><button onclick="act('stars')">Изменить Stars</button><input id="days" type="number" placeholder="Дней Premium (0 = отключить)"><button onclick="act('premium')">Изменить Premium</button><button onclick="act('number')">Выдать +888</button></section>
+ <section><h2>Журнал операций</h2><button onclick="audit()">Обновить журнал</button><pre id="log"></pre></section></main>
+ <script>
+ const el=id=>document.getElementById(id), headers=()=>({'Content-Type':'application/json','x-admin-secret':el('secret').value});
+ async function load(){try{const r=await fetch('/api/admin/accounts',{headers:headers()}),d=await r.json();if(!r.ok)throw Error(d.error);el('users').innerHTML=d.items.map(x=>'<tr><td>'+x.number+'</td><td>'+x.telegram_user_id+'</td><td>'+x.stars_balance+'</td><td>'+(x.premium_until||'—')+'</td><td><button onclick="selectUser(\''+x.internal_user_id+'\')">Выбрать</button></td></tr>').join('');el('msg').textContent='Загружено: '+d.items.length;}catch(e){el('msg').textContent='Ошибка: '+e.message}}
+ function selectUser(id){el('uid').value=id}
+ async function act(kind){try{const payload={user_id:el('uid').value};let url='/api/admin/account/'+kind;if(kind==='stars')payload.amount=Number(el('stars').value);if(kind==='premium')payload.days=Number(el('days').value);const r=await fetch(url,{method:'POST',headers:headers(),body:JSON.stringify(payload)}),d=await r.json();if(!r.ok)throw Error(d.error);el('msg').textContent=kind==='number'?'Выдан номер '+d.number:'Изменение сохранено';await load()}catch(e){el('msg').textContent='Ошибка: '+e.message}}
+ async function audit(){try{const r=await fetch('/api/admin/audit',{headers:headers()}),d=await r.json();if(!r.ok)throw Error(d.error);el('log').textContent=d.items.map(x=>x.created_at+' · '+x.action+' · user '+x.target_user_id+' · '+JSON.stringify(x.details)).join('\n')}catch(e){el('log').textContent=e.message}}
+ </script></html>`);
+});
+
 app.get('/api/user/:id', async (req, res) => {
     try {
         const userId = req.params.id;
