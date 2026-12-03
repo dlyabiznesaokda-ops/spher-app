@@ -25,6 +25,22 @@ public class SpherApi {
     private static final Handler mainHandler =
             new Handler(Looper.getMainLooper());
 
+    private static JSONObject parseApiJson(String body, int status, String endpoint) throws Exception {
+        String value = body == null ? "" : body.trim();
+        if (value.isEmpty()) {
+            throw new Exception("Пустой ответ Spher API (HTTP " + status + ", " + endpoint + ")");
+        }
+        if (value.startsWith("<") || value.regionMatches(true, 0, "<!doctype", 0, 9)
+                || value.regionMatches(true, 0, "<html", 0, 5)) {
+            throw new Exception("Spher API вернул HTML вместо JSON (HTTP " + status + ", " + endpoint + "). Проверь маршрут API и работу Render.");
+        }
+        try {
+            return new JSONObject(value);
+        } catch (org.json.JSONException error) {
+            throw new Exception("Некорректный JSON от Spher API (HTTP " + status + ", " + endpoint + ")");
+        }
+    }
+
     public interface UserDataCallback {
         void onSuccess(SpherUserData data);
         void onError(String error);
@@ -77,7 +93,7 @@ public class SpherApi {
                 }
 
                 JSONObject json =
-                        new JSONObject(response.toString());
+                        parseApiJson(response.toString(), responseCode, "/api/user/" + userId);
 
                 String badge = json.optString("badge", null);
                 String status = json.optString(
@@ -144,7 +160,7 @@ public class SpherApi {
                         while ((line = reader.readLine()) != null) body.append(line);
                     }
                 }
-                JSONObject json = new JSONObject(body.toString());
+                JSONObject json = parseApiJson(body.toString(), status, "/api/auth");
                 if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
                     throw new Exception(json.optString("error", "Не удалось войти в Spher"));
                 }
@@ -233,7 +249,7 @@ public class SpherApi {
                     while ((line = reader.readLine()) != null) body.append(line);
                 }
             }
-            JSONObject json = new JSONObject(body.length() == 0 ? "{}" : body.toString());
+            JSONObject json = parseApiJson(body.toString(), status, path);
             if (status < 200 || status >= 300 || !json.optBoolean("success", status >= 200 && status < 300)) {
                 throw new Exception(json.optString("error", "Ошибка Spher API (" + status + ")"));
             }
