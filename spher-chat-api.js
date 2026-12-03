@@ -243,17 +243,35 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
-            const q = String(req.query.q || '').replace(/^\+/, '').trim();
-            if (!/^\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
+            const raw = String(req.query.q || '').trim();
+            const q = raw.replace(/^\+/, '').trim();
+            if (q.length < 2) return res.status(400).json({ error: 'Введи минимум 2 символа для поиска' });
+
+            const like = q + '%';
+            const digits = q.replace(/\D/g, '');
+            const phoneLike = digits.length >= 3 ? '%' + digits + '%' : like;
             const [items] = await pool.query(
-                `SELECT user_id, spher_number, admin_number
+                `SELECT user_id, spher_number, admin_number, phone, display_name
                  FROM spher_accounts
-                 WHERE (CAST(spher_number AS CHAR) LIKE ? OR CAST(admin_number AS CHAR) LIKE ?)
-                   AND user_id <> ?
-                 ORDER BY spher_number LIMIT 20`,
-                [q + '%', q + '%', user.user_id]
+                 WHERE user_id <> ?
+                   AND (
+                     CAST(spher_number AS CHAR) LIKE ?
+                     OR CAST(admin_number AS CHAR) LIKE ?
+                     OR REPLACE(REPLACE(IFNULL(phone,''), '+', ''), ' ', '') LIKE ?
+                     OR IFNULL(display_name, '') LIKE ?
+                   )
+                 ORDER BY spher_number
+                 LIMIT 20`,
+                [user.user_id, like, like, phoneLike, '%' + q + '%']
             );
-            res.json({ success: true, items: items.map(x => ({ spher_number: '+' + String(x.admin_number || x.spher_number) })) });
+            res.json({
+                success: true,
+                items: items.map(x => ({
+                    spher_number: '+' + String(x.admin_number || x.spher_number),
+                    phone: x.phone || null,
+                    display_name: x.display_name || null
+                }))
+            });
         } catch (error) {
             console.error('Spher user search error:', error);
             res.status(500).json({ error: 'Не удалось выполнить поиск' });
