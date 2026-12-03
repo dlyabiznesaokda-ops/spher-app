@@ -7,7 +7,7 @@ app.use(express.json({ limit: '12mb' }));
 app.use(cors());
 
 // Секретный ключ админа (можешь поменять на свой или задать в Render как ADMIN_SECRET)
-const ADMIN_SECRET = process.env.ADMIN_SECRET || 'spher777';
+const ADMIN_SECRET = process.env.ADMIN_SECRET || ''; // Admin APIs fail closed until Render secret is configured.
 
 let pool;
 async function initDb() {
@@ -64,6 +64,19 @@ async function initDb() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) AUTO_INCREMENT = 888000001;
         `);
+        await pool.query('ALTER TABLE spher_accounts ADD COLUMN IF NOT EXISTS spher_number BIGINT NULL UNIQUE');
+        await pool.query('ALTER TABLE spher_accounts ADD COLUMN IF NOT EXISTS admin_number BIGINT NULL UNIQUE');
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000001`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 888000001`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_ownership (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, user_id BIGINT NOT NULL, drop_id BIGINT NULL, issued_by VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_nft_owner(user_id))`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, action VARCHAR(80) NOT NULL, target_user_id BIGINT NULL, details JSON NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+        // Backfill public +222 numbers for existing accounts without changing internal primary keys.
+        const [unassigned] = await pool.query('SELECT user_id FROM spher_accounts WHERE spher_number IS NULL ORDER BY user_id');
+        for (const account of unassigned) {
+            const [allocated] = await pool.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await pool.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ? AND spher_number IS NULL', [allocated.insertId, account.user_id]);
+        }
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_auth_codes (
                 id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -89,7 +102,7 @@ async function initDb() {
         // Ensure the first public Spher number starts at +888000001,
         // including databases where the accounts table already existed.
         await pool.query('ALTER TABLE spher_accounts AUTO_INCREMENT = 888000001');
-        console.log("Spher account/auth tables are ready (number range starts at +888000001)!");
+        console.log("Spher account/auth tables are ready (public numbers start at +222000001; +888 is admin-only)!");
     } catch (err) {
         console.error("Database initialization error:", err);
     }
@@ -220,10 +233,15 @@ app.post('/api/auth/redeem', async (req, res) => {
             [String(authCode.telegram_user_id)]
         );
         const [accounts] = await connection.query(
-            'SELECT user_id, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
+            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
             [String(authCode.telegram_user_id)]
         );
         if (!accounts.length) throw new Error('Could not create Spher account');
+        if (!accounts[0].spher_number) {
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, accounts[0].user_id]);
+            accounts[0].spher_number = allocated.insertId;
+        }
         const sessionToken = crypto.randomBytes(32).toString('hex');
         await connection.query(
             'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))',
@@ -231,7 +249,7 @@ app.post('/api/auth/redeem', async (req, res) => {
         );
         await connection.commit();
 
-        const spherNumber = '+' + String(accounts[0].user_id);
+        const spherNumber = '+' + String(accounts[0].admin_number || accounts[0].spher_number);
         // Let the user know their permanent Spher number after successful
         // registration/login. A Telegram notification failure must not undo login.
         try {
@@ -246,7 +264,8 @@ app.post('/api/auth/redeem', async (req, res) => {
 
         res.json({
             success: true,
-            user_id: String(accounts[0].user_id),
+            user_id: String(accounts[0].spher_number),
+            internal_user_id: String(accounts[0].user_id),
             spher_number: spherNumber,
             stars_balance: Number(accounts[0].stars_balance),
             premium_until: accounts[0].premium_until,
@@ -267,11 +286,11 @@ app.get('/api/auth/me', async (req, res) => {
         const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
         if (!token) return res.status(401).json({ error: 'Требуется вход' });
         const [rows] = await pool.query(
-            'SELECT a.user_id, a.stars_balance, a.premium_until FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
+            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
-        res.json({ success: true, user_id: String(rows[0].user_id), spher_number: '+' + String(rows[0].user_id), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+        res.json({ success: true, user_id: String(rows[0].spher_number), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
     } catch (error) {
         console.error('Spher auth session error:', error);
         res.status(500).json({ error: 'Ошибка базы данных' });
@@ -446,6 +465,61 @@ function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 async function deleteGift(id){if(!confirm('Удалить NFT #'+id+'?'))return;const r=await fetch('/api/admin/nfts/'+id,{method:'DELETE',headers:{'x-admin-secret':secret()}});const d=await r.json();el('msg').textContent=r.ok?'NFT удалён':(d.error||'Ошибка');await loadGifts()}
 el('secret').addEventListener('change',loadGifts);
 </script></html>`);
+});
+
+
+// Spher account administration. All mutations require ADMIN_SECRET and are audited.
+app.get('/api/admin/accounts', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    try {
+        const [items] = await pool.query('SELECT user_id AS internal_user_id, telegram_user_id, telegram_username, spher_number, admin_number, stars_balance, premium_until, created_at FROM spher_accounts ORDER BY created_at DESC LIMIT 500');
+        res.json({ items: items.map(x => ({ ...x, user_id: String(x.internal_user_id), spher_id: '+' + String(x.spher_number), number: x.admin_number ? '+' + String(x.admin_number) : '+' + String(x.spher_number), stars_balance: Number(x.stars_balance) })) });
+    } catch (e) { console.error(e); res.status(500).json({ error: 'Не удалось загрузить пользователей' }); }
+});
+app.post('/api/admin/account/number', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    const userId = String(req.body?.user_id || '').trim();
+    if (!/^\d+$/.test(userId)) return res.status(400).json({ error: 'Укажи внутренний ID пользователя' });
+    const conn = await pool.getConnection();
+    try {
+        await conn.beginTransaction();
+        const [users] = await conn.query('SELECT user_id, admin_number FROM spher_accounts WHERE user_id = ? FOR UPDATE', [userId]);
+        if (!users.length) { await conn.rollback(); return res.status(404).json({ error: 'Пользователь не найден' }); }
+        if (users[0].admin_number) { await conn.rollback(); return res.status(409).json({ error: 'У пользователя уже есть +888 номер' }); }
+        const [allocated] = await conn.query('INSERT INTO spher_admin_number_allocator () VALUES ()');
+        await conn.query('UPDATE spher_accounts SET admin_number = ? WHERE user_id = ?', [allocated.insertId, userId]);
+        await conn.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)', ['assign_888', userId, JSON.stringify({ number: '+' + allocated.insertId })]);
+        await conn.commit();
+        res.json({ success: true, number: '+' + allocated.insertId });
+    } catch (e) { await conn.rollback(); if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({error:'Этот номер уже занят'}); console.error(e); res.status(500).json({error:'Не удалось выдать номер'}); }
+    finally { conn.release(); }
+});
+app.post('/api/admin/account/stars', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    const userId = String(req.body?.user_id || '').trim(); const amount = Number(req.body?.amount);
+    if (!/^\d+$/.test(userId) || !Number.isSafeInteger(amount) || amount < -1000000000 || amount > 1000000000) return res.status(400).json({error:'Некорректный ID или сумма'});
+    try {
+        const [r] = await pool.query('UPDATE spher_accounts SET stars_balance = GREATEST(0, stars_balance + ?) WHERE user_id = ?', [amount,userId]);
+        if (!r.affectedRows) return res.status(404).json({error:'Пользователь не найден'});
+        await pool.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['stars_adjust',userId,JSON.stringify({amount})]);
+        res.json({success:true});
+    } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить баланс'});}
+});
+app.post('/api/admin/account/premium', async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
+    const userId = String(req.body?.user_id || '').trim(); const days = Number(req.body?.days);
+    if (!/^\d+$/.test(userId) || !Number.isInteger(days) || days < 0 || days > 36500) return res.status(400).json({error:'Некорректный ID или срок'});
+    try {
+        const [r] = await pool.query("UPDATE spher_accounts SET premium_until = IF(? = 0, NULL, DATE_ADD(GREATEST(COALESCE(premium_until,NOW()),NOW()), INTERVAL ? DAY)) WHERE user_id = ?",[days,days,userId]);
+        if (!r.affectedRows) return res.status(404).json({error:'Пользователь не найден'});
+        await pool.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['premium_set',userId,JSON.stringify({days})]);
+        res.json({success:true});
+    } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить Premium'});}
+});
+app.get('/api/admin/audit', async (req,res)=>{
+    if(!isAdmin(req)) return res.status(403).json({error:'Доступ запрещён'});
+    try { const [items]=await pool.query('SELECT id,action,target_user_id,details,created_at FROM spher_admin_audit ORDER BY id DESC LIMIT 200'); res.json({items}); }
+    catch(e){console.error(e);res.status(500).json({error:'Не удалось загрузить журнал'});}
 });
 
 // NFT metadata and protected administration API.
