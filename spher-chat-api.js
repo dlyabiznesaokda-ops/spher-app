@@ -1,7 +1,7 @@
 'use strict';
 
 module.exports = async function installSpherChatApi(app, pool, hashSecret) {
-    await pool.query(\`
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chats (
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
             chat_type ENUM('direct','group','channel') NOT NULL DEFAULT 'direct',
@@ -13,8 +13,8 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             UNIQUE KEY uq_spher_direct_pair (direct_low, direct_high),
             INDEX idx_spher_chat_created (created_at)
         )
-    \`);
-    await pool.query(\`
+    `);
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chat_members (
             chat_id BIGINT NOT NULL,
             user_id BIGINT NOT NULL,
@@ -23,8 +23,8 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             PRIMARY KEY (chat_id, user_id),
             INDEX idx_spher_member_user (user_id)
         )
-    \`);
-    await pool.query(\`
+    `);
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_messages (
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
             chat_id BIGINT NOT NULL,
@@ -34,7 +34,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             INDEX idx_spher_messages_chat (chat_id, id),
             INDEX idx_spher_messages_sender (sender_id)
         )
-    \`);
+    `);
 
     async function authenticatedUser(req, res) {
         const header = String(req.get('authorization') || '');
@@ -44,11 +44,11 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             return null;
         }
         const [rows] = await pool.query(
-            \`SELECT a.user_id, a.spher_number, a.admin_number
+            `SELECT a.user_id, a.spher_number, a.admin_number
              FROM spher_sessions s
              JOIN spher_accounts a ON a.user_id = s.user_id
              WHERE s.token_hash = ? AND s.expires_at > NOW()
-             LIMIT 1\`,
+             LIMIT 1`,
             [hashSecret(token)]
         );
         if (!rows.length) {
@@ -71,7 +71,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const [items] = await pool.query(
-                \`SELECT c.id, c.chat_type, c.title, c.created_at,
+                `SELECT c.id, c.chat_type, c.title, c.created_at,
                         (SELECT m.body FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                         (SELECT m.created_at FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
                         (SELECT COALESCE(a.admin_number, a.spher_number) FROM spher_chat_members other
@@ -80,7 +80,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                  FROM spher_chats c
                  JOIN spher_chat_members mine ON mine.chat_id = c.id AND mine.user_id = ?
                  ORDER BY COALESCE(last_message_at, c.created_at) DESC
-                 LIMIT 200\`,
+                 LIMIT 200`,
                 [user.user_id, user.user_id]
             );
             res.json({ success: true, items });
@@ -153,9 +153,9 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             }
             params.push(limit);
             const [items] = await pool.query(
-                \`SELECT id, chat_id, sender_id, body, created_at
+                `SELECT id, chat_id, sender_id, body, created_at
                  FROM spher_messages WHERE ${where}
-                 ORDER BY id DESC LIMIT ?\`,
+                 ORDER BY id DESC LIMIT ?`,
                 params
             );
             res.json({ success: true, items: items.reverse() });
@@ -246,11 +246,11 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const q = String(req.query.q || '').replace(/^\+/, '').trim();
             if (!/^\d{3,15}$/.test(q)) return res.status(400).json({ error: 'Для поиска введи минимум 3 цифры номера Spher' });
             const [items] = await pool.query(
-                \`SELECT user_id, spher_number, admin_number
+                `SELECT user_id, spher_number, admin_number
                  FROM spher_accounts
                  WHERE (CAST(spher_number AS CHAR) LIKE ? OR CAST(admin_number AS CHAR) LIKE ?)
                    AND user_id <> ?
-                 ORDER BY spher_number LIMIT 20\`,
+                 ORDER BY spher_number LIMIT 20`,
                 [q + '%', q + '%', user.user_id]
             );
             res.json({ success: true, items: items.map(x => ({ spher_number: '+' + String(x.admin_number || x.spher_number) })) });
