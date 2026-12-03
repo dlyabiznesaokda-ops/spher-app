@@ -18,8 +18,10 @@ public class BuildVars {
 
     // === КОНФИГУРАЦИЯ СЕТИ ДЛЯ SPHER ===
     public static boolean DEBUG_VERSION = true;
-    public static String APP_SERVER_ADDRESS = "://onrender.com";
+    // Backend Spher (не официальные серверы Telegram)
+    public static String APP_SERVER_ADDRESS = "spher-app.onrender.com";
     public static int APP_SERVER_PORT = 443;
+    public static String SPHER_API_BASE = "https://spher-app.onrender.com";
 
     public static boolean LOGS_ENABLED = true;
     public static boolean DEBUG_PRIVATE_VERSION = false;
