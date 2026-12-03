@@ -86,7 +86,10 @@ async function initDb() {
                 INDEX idx_spher_session_user (user_id)
             );
         `);
-        console.log("Spher account/auth tables are ready!");
+        // Ensure the first public Spher number starts at +888000001,
+        // including databases where the accounts table already existed.
+        await pool.query('ALTER TABLE spher_accounts AUTO_INCREMENT = 888000001');
+        console.log("Spher account/auth tables are ready (number range starts at +888000001)!");
     } catch (err) {
         console.error("Database initialization error:", err);
     }
@@ -213,9 +216,24 @@ app.post('/api/auth/redeem', async (req, res) => {
             [accounts[0].user_id, hashSecret(sessionToken)]
         );
         await connection.commit();
+
+        const spherNumber = '+' + String(accounts[0].user_id);
+        // Let the user know their permanent Spher number after successful
+        // registration/login. A Telegram notification failure must not undo login.
+        try {
+            await telegramCall('sendMessage', {
+                chat_id: String(authCode.telegram_user_id),
+                text: 'Готово! Твой аккаунт Spher активирован.\\n\\nТвой постоянный номер: ' + spherNumber +
+                    '\\nБаланс: ' + Number(accounts[0].stars_balance) + ' Spher Stars.'
+            });
+        } catch (notifyError) {
+            console.error('Spher account notification failed:', notifyError.message);
+        }
+
         res.json({
             success: true,
             user_id: String(accounts[0].user_id),
+            spher_number: spherNumber,
             stars_balance: Number(accounts[0].stars_balance),
             premium_until: accounts[0].premium_until,
             session_token: sessionToken
@@ -239,7 +257,7 @@ app.get('/api/auth/me', async (req, res) => {
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
-        res.json({ success: true, user_id: String(rows[0].user_id), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+        res.json({ success: true, user_id: String(rows[0].user_id), spher_number: '+' + String(rows[0].user_id), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
     } catch (error) {
         console.error('Spher auth session error:', error);
         res.status(500).json({ error: 'Ошибка базы данных' });
