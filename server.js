@@ -1,9 +1,11 @@
 const express = require('express');
 const mysql = require('mysql2/promise');
 const crypto = require('crypto');
+const path = require('path');
+const { createNftRouter } = require('./nft');
 
 const app = express();
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '27mb' }));
 
 const ADMIN_SECRET = process.env.ADMIN_SECRET || '';
 let pool;
@@ -36,7 +38,55 @@ async function initDb() {
             custom_status VARCHAR(100) DEFAULT NULL
         )
     `);
-    console.log("Spher user data table is ready.");
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_nft_collections (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(100) NOT NULL,
+            description TEXT,
+            creator_name VARCHAR(120) NOT NULL,
+            total_supply INT UNSIGNED NOT NULL,
+            rarity VARCHAR(40) NOT NULL,
+            release_date DATE NOT NULL,
+            image_data LONGTEXT,
+            image_mime VARCHAR(80),
+            animation_data LONGTEXT,
+            animation_mime VARCHAR(80),
+            marketplace_enabled TINYINT(1) NOT NULL DEFAULT 0,
+            price_stars BIGINT UNSIGNED DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_nft_instances (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            collection_id BIGINT UNSIGNED NOT NULL,
+            serial_number INT UNSIGNED NOT NULL,
+            owner_user_id BIGINT DEFAULT NULL,
+            status ENUM('unassigned','listed','owned') NOT NULL DEFAULT 'unassigned',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_spher_nft_serial (collection_id, serial_number),
+            KEY idx_spher_nft_owner (owner_user_id),
+            CONSTRAINT fk_spher_nft_collection FOREIGN KEY (collection_id)
+                REFERENCES spher_nft_collections(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_nft_history (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            instance_id BIGINT UNSIGNED NOT NULL,
+            action VARCHAR(32) NOT NULL,
+            from_user_id BIGINT DEFAULT NULL,
+            to_user_id BIGINT DEFAULT NULL,
+            actor VARCHAR(80) NOT NULL DEFAULT 'system',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_spher_nft_history_instance (instance_id),
+            CONSTRAINT fk_spher_nft_history_instance FOREIGN KEY (instance_id)
+                REFERENCES spher_nft_instances(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB
+    `);
+
+    console.log("Spher user and NFT tables are ready.");
 }
 
 function isAdmin(req) {
@@ -64,7 +114,7 @@ app.get('/admin', (req, res) => {
 :root{color-scheme:dark;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0b1020;color:#eef2ff;display:grid;place-items:center;padding:22px}
 main{width:min(100%,480px);background:#151d32;border:1px solid #293653;border-radius:22px;padding:26px;box-shadow:0 24px 70px #0007}
-h1{font-size:23px;margin:0 0 7px}p{color:#9eacc8;line-height:1.5;margin:0 0 22px}
+h1{font-size:23px;margin:0 0 7px}p{color:#9eacc8;line-height:1.5;margin:0 0 22px}a{color:#8db9ff}
 label{display:block;font-size:13px;color:#bac6df;margin:16px 0 7px}
 input,select{width:100%;padding:13px 14px;border-radius:11px;border:1px solid #344360;background:#0d1426;color:#fff;font-size:15px;outline:none}
 input:focus,select:focus{border-color:#69a8ff}
@@ -76,6 +126,7 @@ button:disabled{opacity:.6;cursor:wait}#message{min-height:22px;margin:14px 0 0;
 <main>
 <h1>Панель управления</h1>
 <p>Управление статусом и значком профиля Spher.</p>
+<p><a href="/admin/nft">✨ Открыть NFT Studio — коллекции, выпуск и история владельцев</a></p>
 <label for="secret">Ключ администратора</label>
 <input id="secret" type="password" autocomplete="current-password" placeholder="Введи ключ из настроек сервера">
 <label for="userId">ID пользователя</label>
@@ -148,6 +199,17 @@ $('save').addEventListener('click', async () => {
 </body>
 </html>`);
 });
+
+
+app.get('/admin/nft', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.sendFile(path.join(__dirname, 'nft-admin.html'));
+});
+
+app.use('/api/nft', createNftRouter({
+    getPool: () => pool,
+    adminSecret: ADMIN_SECRET
+}));
 
 app.get('/api/user/:id', async (req, res) => {
     if (!/^\\d{1,20}$/.test(req.params.id)) {
