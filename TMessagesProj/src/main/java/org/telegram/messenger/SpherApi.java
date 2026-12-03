@@ -112,4 +112,94 @@ public class SpherApi {
             }
         });
     }
+
+    public interface AuthCallback {
+        void onSuccess(SpherAuthData data);
+        void onError(String error);
+    }
+
+    public static void redeemAuthCode(String code, AuthCallback callback) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(BASE_URL + "/api/auth/redeem");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setRequestProperty("Accept", "application/json");
+                JSONObject payload = new JSONObject();
+                payload.put("code", code == null ? "" : code.trim());
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                StringBuilder body = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) body.append(line);
+                    }
+                }
+                JSONObject json = new JSONObject(body.toString());
+                if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
+                    throw new Exception(json.optString("error", "Не удалось войти в Spher"));
+                }
+                SpherAuthData data = new SpherAuthData(
+                        json.optString("user_id", ""),
+                        json.optLong("stars_balance", 0),
+                        json.optString("premium_until", null),
+                        json.optString("session_token", "")
+                );
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    public static void getAuthSession(String sessionToken, AuthCallback callback) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL url = new URL(BASE_URL + "/api/auth/me");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Authorization", "Bearer " + sessionToken);
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                StringBuilder body = new StringBuilder();
+                if (stream != null) {
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) body.append(line);
+                    }
+                }
+                JSONObject json = new JSONObject(body.toString());
+                if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
+                    throw new Exception(json.optString("error", "Сессия Spher недействительна"));
+                }
+                SpherAuthData data = new SpherAuthData(
+                        json.optString("user_id", ""),
+                        json.optLong("stars_balance", 0),
+                        json.optString("premium_until", null),
+                        sessionToken
+                );
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
 }
