@@ -13,7 +13,7 @@ function createNftRouter({ getPool, adminSecret }) {
   const validId = value => /^\d{1,20}$/.test(String(value ?? ''));
   const validMedia = (value, allowed) => {
     if (value == null || value === '') return null;
-    if (typeof value !== 'string' || value.length > 12 * 1024 * 1024) return false;
+    if (typeof value !== 'string' || value.length > 13 * 1024 * 1024) return false;
     const match = value.match(/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/);
     if (!match || !allowed.includes(match[1])) return false;
     return { mime: match[1], data: value };
