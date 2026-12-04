@@ -73,6 +73,12 @@ public class SpherChatsActivity extends BaseFragment {
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        // Keep the Spher content comfortably readable on tablets and wide landscape windows.
+        int screenWidthDp = context.getResources().getConfiguration().screenWidthDp;
+        if (screenWidthDp >= 600) {
+            int sideInset = AndroidUtilities.dp(Math.min(40, Math.max(20, (screenWidthDp - 560) / 8)));
+            content.setPadding(sideInset, 0, sideInset, 0);
+        }
         fragmentView = content;
 
         if (chatId == null) buildChatList(context);
@@ -316,7 +322,9 @@ public class SpherChatsActivity extends BaseFragment {
                     TextView bubble = label(getParentActivity(), message.text, 16,
                             color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
                     bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(9), AndroidUtilities.dp(13), AndroidUtilities.dp(9));
-                    bubble.setMaxWidth(AndroidUtilities.dp(300));
+                    int availableWidthDp = getParentActivity().getResources().getConfiguration().screenWidthDp;
+                    int bubbleMaxWidth = Math.max(240, Math.min(640, (int) (availableWidthDp * 0.68f)));
+                    bubble.setMaxWidth(AndroidUtilities.dp(bubbleMaxWidth));
                     bubble.setBackground(rounded(color(Theme.key_chat_inBubble, color(Theme.key_windowBackgroundGray, 0xffeeeeee)), 17));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                     lp.gravity = Gravity.LEFT;
