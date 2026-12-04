@@ -254,7 +254,7 @@ async function twilioVerifyRequest(path, fields) {
 
 app.post('/api/auth/phone/request', async (req, res) => {
     const phone = String(req.body?.phone || '').trim();
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone)) {
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
         return res.status(400).json({ success: false, error: 'Укажи номер в международном формате, например +77001234567' });
     }
     if (!getTwilioConfig()) {
@@ -272,7 +272,7 @@ app.post('/api/auth/phone/request', async (req, res) => {
 app.post('/api/auth/phone/verify', async (req, res) => {
     const phone = String(req.body?.phone || '').trim();
     const code = String(req.body?.code || '').trim();
-    if (!/^\\+[1-9]\\d{7,14}$/.test(phone) || !/^\\d{4,10}$/.test(code)) {
+    if (!/^\\+[1-9]\\d{7,14}$/.test(phone) || !/^\d{4,10}$/.test(code)) {
         return res.status(400).json({ success: false, error: 'Проверь номер телефона и код подтверждения.' });
     }
     if (!getTwilioConfig()) {
