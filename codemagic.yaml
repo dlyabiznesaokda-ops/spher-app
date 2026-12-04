@@ -1,0 +1,26 @@
+workflows:
+  spher-android:
+    name: Spher Android APK
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    environment:
+      java: 21
+
+    scripts:
+      - name: Configure Android SDK
+        script: |
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+          yes | sdkmanager --licenses
+          sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Build Spher debug APK
+        script: |
+          ./gradlew :TMessagesProj_App:assembleAfatDebug \
+            -Pandroid.injected.build.abi=arm64-v8a \
+            --no-daemon \
+            --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g"
+
+    artifacts:
+      - TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
