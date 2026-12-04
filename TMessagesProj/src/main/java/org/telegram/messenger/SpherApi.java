@@ -179,6 +179,75 @@ public class SpherApi {
         });
     }
 
+    private static JSONObject postPublicAuthJson(String path, JSONObject payload) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            URL url = new URL(BASE_URL + path);
+            connection = (HttpURLConnection) url.openConnection();
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            connection.setRequestProperty("Accept", "application/json");
+            try (java.io.OutputStream output = connection.getOutputStream()) {
+                output.write(payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            int status = connection.getResponseCode();
+            InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+            StringBuilder body = new StringBuilder();
+            if (stream != null) {
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) body.append(line);
+                }
+            }
+            JSONObject json = parseApiJson(body.toString(), status, path);
+            if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
+                throw new Exception(json.optString("error", "Ошибка авторизации Spher"));
+            }
+            return json;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    // Sends a one-time SMS through Spher's own backend and configured SMS provider.
+    public static void requestPhoneCode(String phone, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                JSONObject result = postPublicAuthJson("/api/auth/phone/request", payload);
+                String status = result.optString("status", "pending");
+                mainHandler.post(() -> callback.onSuccess(status));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось отправить код" : e.getMessage()));
+            }
+        });
+    }
+
+    // Verifies the SMS code and returns a normal Spher session.
+    public static void verifyPhoneCode(String phone, String code, AuthCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                payload.put("code", code == null ? "" : code.trim());
+                JSONObject json = postPublicAuthJson("/api/auth/phone/verify", payload);
+                SpherAuthData data = new SpherAuthData(
+                        json.optString("spher_number", "+" + json.optString("user_id", "")),
+                        json.optLong("stars_balance", 0),
+                        json.optString("premium_until", null),
+                        json.optString("session_token", "")
+                );
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось войти в Spher" : e.getMessage()));
+            }
+        });
+    }
+
     public static void getAuthSession(String sessionToken, AuthCallback callback) {
         executor.execute(() -> {
             HttpURLConnection connection = null;
