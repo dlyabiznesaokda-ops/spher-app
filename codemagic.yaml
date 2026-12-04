@@ -32,5 +32,22 @@ workflows:
             --max-workers=2 \
             -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g"
 
+      - name: Collect APK artifact
+        script: |
+          set -eu
+          mkdir -p "$CM_BUILD_DIR/artifacts"
+          echo "Searching for generated APK files..."
+          find "$CM_BUILD_DIR/TMessagesProj_App/build" -type f -name "*.apk" -print
+
+          APK_PATH="$(find "$CM_BUILD_DIR/TMessagesProj_App/build" -type f -name "*.apk" | head -n 1)"
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: Gradle finished but no APK was found under TMessagesProj_App/build."
+            exit 1
+          fi
+
+          cp "$APK_PATH" "$CM_BUILD_DIR/artifacts/Spher-debug.apk"
+          echo "APK collected: $CM_BUILD_DIR/artifacts/Spher-debug.apk"
+          ls -lh "$CM_BUILD_DIR/artifacts/Spher-debug.apk"
+
     artifacts:
-      - TMessagesProj_App/build/outputs/apk/afat/debug/*.apk
+      - artifacts/*.apk
