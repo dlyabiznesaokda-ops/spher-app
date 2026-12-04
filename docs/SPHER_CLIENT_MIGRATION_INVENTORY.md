@@ -50,3 +50,29 @@ The current `spher-chat-api.js` supports basic chat listing, direct/group/channe
 - No APK is called ready until CI passes and a real-device smoke test covers sign-in, two-account messaging, app restart and network interruption.
 
 This inventory is deliberately conservative. Exact RPC call sites and model conversion details must be verified in source before each implementation change.
+## Verified source call sites (feature branch)
+
+The following source locations were checked directly in the current branch:
+
+- MessagesController.java:
+  - loadDialogs(...) builds TL_messages_getDialogs around line 12473 and sends it through the account's ConnectionsManager.
+  - Another dialog refresh uses TL_messages_getDialogs around line 12859.
+  - Dialog history loading builds TL_messages_getHistory around line 11741.
+  - Last-message refresh builds TL_messages_getHistory around line 13941.
+  - Read state is sent using TL_messages_readHistory around line 14580.
+- SendMessagesHelper.java:
+  - Text send builds TL_messages_sendMessage around line 5442.
+  - Rich-message send also builds TL_messages_sendMessage around line 5537.
+  - The common send/ack pipeline must preserve pending-message IDs, acknowledgements and failure/retry state, not merely POST a text string.
+- ContactsController.java:
+  - Contact loading builds TL_contacts_getContacts around line 1522 and sends it through ConnectionsManager.
+- ChatActivity.java:
+  - The existing conversation UI requests history through TL_messages_getHistory (for example around line 4233). The screen expects Telegram message objects and associated controller/storage notifications.
+- FileLoader.java:
+  - Uploads are coordinated by FileLoader.uploadFile(...); media migration must replace the transport and preserve the file/message lifecycle, not only add an upload URL.
+
+## Why a simple URL swap is not the next safe code change
+
+These call sites exchange generated Telegram TL objects with Telegram's MTProto connection manager. Spher's Express API accepts JSON and currently stores a smaller Spher message record. Those formats and state machines are not interchangeable. Replacing a host/IP or intercepting only the text-send call would leave dialog loading, history, read state, contacts, uploads, retries, updates and many other flows on the Telegram protocol.
+
+The first implementation should therefore be a dedicated Spher data adapter/repository with explicit conversion and tests, followed by wiring one screen/controller path at a time. It must not silently fall back to Telegram DCs for Spher accounts.
