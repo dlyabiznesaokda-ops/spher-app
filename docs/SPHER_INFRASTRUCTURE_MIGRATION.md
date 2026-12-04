@@ -55,3 +55,16 @@ The existing Spher client-side API code is in `SpherApi.java`; the custom chat a
 - The current Spher chat API is a text-chat foundation, not a complete Telegram replacement.
 - A successful Android build alone would not prove server independence or feature parity.
 - The SMS proof-of-concept in the separate PR is not a complete account migration and must not be treated as such.
+
+## Launch-flow audit on the current feature branch
+
+The current branch still routes the unauthenticated client through Spher's custom login and reduced chat shell:
+- `LaunchActivity.getClientNotActivatedFragment()` returns `new SpherPhoneAuthActivity()`.
+- After phone verification, `SpherPhoneAuthActivity` saves the Spher session token and opens `new SpherChatsActivity(token)`.
+- A saved Spher token is validated and then opens the same custom chat activity.
+
+This confirms that the branch does not yet preserve the original Telegram chat-list/conversation screen flow. The custom activity is a separate implementation, not a replacement data provider for Telegram's existing controllers. Do not treat this routing as the final architecture.
+
+## Next implementation gate
+
+Before changing `LaunchActivity` or the Telegram controllers, produce a call-site inventory for the existing login, contacts, dialogs, messages, updates, files, and calls paths. For each path, record the Telegram RPC methods used, the owning controller/screen, and the equivalent Spher API/event contract. Only then should a feature branch change the data source for one vertical slice. Keep the current branch unmerged until that inventory and the server architecture decision are reviewed.
