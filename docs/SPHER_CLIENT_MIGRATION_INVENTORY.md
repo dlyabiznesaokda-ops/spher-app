@@ -76,3 +76,30 @@ The following source locations were checked directly in the current branch:
 These call sites exchange generated Telegram TL objects with Telegram's MTProto connection manager. Spher's Express API accepts JSON and currently stores a smaller Spher message record. Those formats and state machines are not interchangeable. Replacing a host/IP or intercepting only the text-send call would leave dialog loading, history, read state, contacts, uploads, retries, updates and many other flows on the Telegram protocol.
 
 The first implementation should therefore be a dedicated Spher data adapter/repository with explicit conversion and tests, followed by wiring one screen/controller path at a time. It must not silently fall back to Telegram DCs for Spher accounts.
+
+## Dialog adapter boundary (source-verified)
+
+The generated client model inspection confirms why the first adapter must not manufacture Telegram peers from Spher IDs:
+
+- `TLRPC.Dialog` contains a typed `Peer`, top-message ID, read-inbox/read-outbox maxima, unread counters, notification settings, folder and draft state.
+- `TLRPC.User` and `TLRPC.Chat` carry Telegram-specific identity/profile and channel/group state, including fields such as access hashes and Telegram peer types.
+- `TLRPC.Message` uses integer message IDs and typed `from_id` / `peer_id` values, plus delivery, media, reply and entity state.
+- The current Spher models deliberately use opaque string IDs (`SpherChat.id`, `SpherMessage.id`, `senderId`) and the REST response currently exposes only a preview and basic text-message fields.
+
+### Safe first adapter contract
+
+The initial Spher dialog adapter should return a Spher-owned read model, not a fabricated `TLRPC.Dialog`:
+
+| Spher field | Adapter representation | Not safe to assume |
+|---|---|---|
+| `chat.id` | opaque `String` Spher chat ID | Telegram `dialog_id`, `Peer` or numeric chat ID |
+| `chat_type` | validated Spher enum (direct/group/channel) | Telegram user/chat/channel constructor |
+| `title`, `peer_spher_number` | display metadata | Telegram user profile or access hash |
+| `last_message`, `last_message_at` | preview + parsed timestamp | Telegram top-message ID/date |
+| future unread/pinned/folder fields | explicit Spher API fields | inferred defaults presented as real Telegram state |
+
+The adapter must preserve opaque IDs end-to-end and keep Spher identity separate from Telegram identity. A later UI bridge can reuse Telegram-derived visual cells only after a deliberate view-model/data-source integration is implemented. It must not inject guessed numeric IDs into `MessagesStorage`, `MessagesController`, or generated TL objects.
+
+### Current implementation boundary
+
+`SpherApi.getChats()` currently parses `items` into `SpherChat`; `SpherChatsActivity` consumes those objects in its own custom list. This confirms that the current implementation is a separate Spher UI shell, not yet the original Telegram dialog-list pipeline. No launch-flow switch or controller interception is safe until the Spher repository, identity mapping, pagination, unread/read state and update contract exist.
