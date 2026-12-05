@@ -54,6 +54,8 @@ public class SpherChatsActivity extends BaseFragment {
     private LinearLayout items;
     private ScrollView messageScroll;
     private EditText messageInput;
+    private TextView sendButton;
+    private boolean sendingMessage;
     private EditText searchInput;
     private RecyclerListView dialogsList;
     private SpherDialogsAdapter dialogsAdapter;
@@ -372,18 +374,26 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void sendCurrentMessage(Context context) {
-        String text = messageInput == null || messageInput.getText() == null ? "" : messageInput.getText().toString().trim();
+        if (sendingMessage || messageInput == null) return;
+        String text = messageInput.getText() == null ? "" : messageInput.getText().toString().trim();
         if (text.isEmpty()) return;
+        sendingMessage = true;
         messageInput.setEnabled(false);
+        if (sendButton != null) sendButton.setEnabled(false);
         SpherApi.sendMessage(sessionToken, chatId, text, new SpherApi.ActionCallback() {
             @Override public void onSuccess(String ignored) {
-                if (messageInput == null) return;
-                messageInput.setText("");
-                messageInput.setEnabled(true);
+                sendingMessage = false;
+                if (messageInput != null) {
+                    messageInput.setText("");
+                    messageInput.setEnabled(true);
+                }
+                if (sendButton != null) sendButton.setEnabled(true);
                 loadMessages();
             }
             @Override public void onError(String error) {
+                sendingMessage = false;
                 if (messageInput != null) messageInput.setEnabled(true);
+                if (sendButton != null) sendButton.setEnabled(true);
                 Toast.makeText(context, error == null ? "Не удалось отправить сообщение" : error, Toast.LENGTH_LONG).show();
             }
         });
