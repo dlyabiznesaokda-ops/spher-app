@@ -14,6 +14,8 @@ import android.net.Uri;
 import android.os.Environment;
 import android.provider.OpenableColumns;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
@@ -24,6 +26,7 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -44,6 +47,8 @@ import org.telegram.ui.ActionBar.Theme;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.Locale;
@@ -83,6 +88,8 @@ public class SpherChatsActivity extends BaseFragment {
     private int dialogsLoadGeneration;
     private boolean hasResumedOnce;
     private String currentAccountId = "";
+    private final Map<String, Bitmap> attachmentPreviewCache = new HashMap<>();
+    private final Set<String> attachmentPreviewLoading = new HashSet<>();
 
     public SpherChatsActivity(String token) {
         this(token, null, "Чаты");
@@ -101,6 +108,8 @@ public class SpherChatsActivity extends BaseFragment {
         sendRequestGeneration++;
         attachmentRequestGeneration++;
         uploadingAttachment = false;
+        attachmentPreviewCache.clear();
+        attachmentPreviewLoading.clear();
         dialogsLoadGeneration++;
         loading = false;
         sendingMessage = false;
@@ -443,9 +452,34 @@ public class SpherChatsActivity extends BaseFragment {
                         body.setCompoundDrawablePadding(AndroidUtilities.dp(6));
                         body.setText(displayText + "  ·  " + Math.max(1, sourceMessage.attachmentFileSize / 1024) + " КБ");
                         body.setTextColor(0xff3390ec);
-                        body.setOnClickListener(v -> downloadSpherAttachment(activity, sourceMessage));
+                        if ("photo".equals(sourceMessage.messageType)) {
+                            body.setText(displayText + "  ·  Нажми, чтобы показать");
+                            ImageView preview = new ImageView(activity);
+                            preview.setAdjustViewBounds(true);
+                            preview.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                            preview.setMaxWidth(AndroidUtilities.dp(260));
+                            preview.setMaxHeight(AndroidUtilities.dp(260));
+                            LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(
+                                    AndroidUtilities.dp(240), AndroidUtilities.dp(180));
+                            previewLp.topMargin = AndroidUtilities.dp(6);
+                            Bitmap cached = attachmentPreviewCache.get(sourceMessage.attachmentId);
+                            if (cached != null) {
+                                preview.setImageBitmap(cached);
+                                preview.setVisibility(View.VISIBLE);
+                            } else {
+                                preview.setVisibility(View.GONE);
+                            }
+                            preview.setOnClickListener(v -> downloadSpherAttachment(activity, sourceMessage));
+                            body.setOnClickListener(v -> loadSpherImagePreview(activity, sourceMessage, preview, body));
+                            bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
+                            bubbleContent.addView(preview, previewLp);
+                        } else {
+                            body.setOnClickListener(v -> downloadSpherAttachment(activity, sourceMessage));
+                        }
                     }
-                    bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
+                    if (!hasAttachment || !"photo".equals(sourceMessage.messageType)) {
+                        bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
+                    }
 
                     String time = message.timestampMillis > 0
                             ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(message.timestampMillis))
@@ -565,6 +599,58 @@ public class SpherChatsActivity extends BaseFragment {
                     attachButton.setText("+");
                 }
                 Toast.makeText(context, error == null ? "Не удалось отправить файл" : error, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void loadSpherImagePreview(Context context, SpherMessage message, ImageView target, TextView caption) {
+        if (message.attachmentId == null || message.attachmentId.isEmpty()) return;
+        Bitmap cached = attachmentPreviewCache.get(message.attachmentId);
+        if (cached != null) {
+            target.setImageBitmap(cached);
+            target.setVisibility(View.VISIBLE);
+            caption.setText(message.attachmentFileName + "  ·  Фото");
+            return;
+        }
+        if (!attachmentPreviewLoading.add(message.attachmentId)) return;
+        caption.setText("Загружаем фото…");
+        SpherApi.downloadAttachment(sessionToken, chatId, message.attachmentId,
+                new SpherApi.AttachmentDownloadCallback() {
+            @Override public void onSuccess(byte[] data, String mimeType, String fileName) {
+                new Thread(() -> {
+                    Bitmap bitmap = null;
+                    try {
+                        BitmapFactory.Options bounds = new BitmapFactory.Options();
+                        bounds.inJustDecodeBounds = true;
+                        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+                        BitmapFactory.Options options = new BitmapFactory.Options();
+                        options.inSampleSize = 1;
+                        while (bounds.outWidth / options.inSampleSize > 520
+                                || bounds.outHeight / options.inSampleSize > 520) {
+                            options.inSampleSize *= 2;
+                        }
+                        bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, options);
+                    } catch (Exception ignored) { }
+                    final Bitmap decoded = bitmap;
+                    AndroidUtilities.runOnUIThread(() -> {
+                        attachmentPreviewLoading.remove(message.attachmentId);
+                        if (items == null || getParentActivity() == null || target.getParent() == null) return;
+                        if (decoded == null) {
+                            caption.setText("Не удалось показать фото · нажми для загрузки");
+                            return;
+                        }
+                        attachmentPreviewCache.put(message.attachmentId, decoded);
+                        target.setImageBitmap(decoded);
+                        target.setVisibility(View.VISIBLE);
+                        caption.setText(message.attachmentFileName + "  ·  Фото");
+                    });
+                }).start();
+            }
+            @Override public void onError(String error) {
+                attachmentPreviewLoading.remove(message.attachmentId);
+                if (items != null && target.getParent() != null) {
+                    caption.setText("Не удалось загрузить фото · нажми ещё раз");
+                }
             }
         });
     }
