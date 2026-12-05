@@ -523,7 +523,10 @@ public class SpherApi {
                 if (array != null) for (int i = 0; i < array.length(); i++) {
                     JSONObject item = array.getJSONObject(i);
                     messages.add(new SpherMessage(item.optString("id"), item.optString("chat_id"),
-                            item.optString("sender_id"), item.optString("body"), item.optString("created_at")));
+                            item.optString("sender_id"), item.optString("body"), item.optString("created_at"),
+                            item.optString("message_type", "text"), item.optString("attachment_id", ""),
+                            item.optString("attachment_file_name", ""), item.optString("attachment_mime_type", ""),
+                            item.optLong("attachment_file_size", 0)));
                 }
                 mainHandler.post(() -> callback.onSuccess(messages));
             } catch (Exception e) { mainHandler.post(() -> callback.onError(e.getMessage())); }
