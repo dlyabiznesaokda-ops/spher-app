@@ -63,6 +63,7 @@ public class SpherChatsActivity extends BaseFragment {
     private SpherDialogsAdapter dialogsAdapter;
     private TextView listEmptyView;
     private LinearLayout newChatPanel;
+    private boolean creatingNewChat;
     private boolean loading;
     private boolean chatsLoadFailed;
     private int dialogsLoadGeneration;
@@ -236,14 +237,32 @@ public class SpherChatsActivity extends BaseFragment {
         panel.addView(go, new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(42)));
         content.addView(panel, 0);
         go.setOnClickListener(v -> {
+            if (creatingNewChat) return;
             String peer = number.getText() == null ? "" : number.getText().toString().trim();
             if (peer.isEmpty()) {
                 Toast.makeText(context, "Введи номер Spher", Toast.LENGTH_SHORT).show();
                 return;
             }
+            creatingNewChat = true;
+            go.setEnabled(false);
+            go.setText("Создаём…");
             SpherApi.createDirectChat(sessionToken, peer, new SpherApi.ActionCallback() {
-                @Override public void onSuccess(String id) { presentFragment(new SpherChatsActivity(sessionToken, id, peer), true); }
-                @Override public void onError(String error) { Toast.makeText(context, error, Toast.LENGTH_LONG).show(); }
+                @Override public void onSuccess(String id) {
+                    if (id == null || id.trim().isEmpty()) {
+                        creatingNewChat = false;
+                        go.setEnabled(true);
+                        go.setText("Начать");
+                        Toast.makeText(context, "Сервер вернул пустой ID чата", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    presentFragment(new SpherChatsActivity(sessionToken, id, peer), true);
+                }
+                @Override public void onError(String error) {
+                    creatingNewChat = false;
+                    go.setEnabled(true);
+                    go.setText("Начать");
+                    Toast.makeText(context, error == null ? "Не удалось создать чат" : error, Toast.LENGTH_LONG).show();
+                }
             });
         });
     }
