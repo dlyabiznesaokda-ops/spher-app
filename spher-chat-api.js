@@ -126,24 +126,17 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const low = Math.min(Number(user.user_id), peerId);
             const high = Math.max(Number(user.user_id), peerId);
             await conn.beginTransaction();
-            let [chats] = await conn.query(
-                'SELECT id FROM spher_chats WHERE chat_type = ? AND direct_low = ? AND direct_high = ? LIMIT 1 FOR UPDATE',
-                ['direct', low, high]
+            // The unique direct-pair key makes creation idempotent even when both
+            // participants start the same dialog at nearly the same time.
+            const [created] = await conn.query(
+                `INSERT INTO spher_chats (chat_type, direct_low, direct_high, created_by)\n                 VALUES (?,?,?,?)\n                 ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+                ['direct', low, high, user.user_id]
             );
-            let chatId;
-            if (chats.length) {
-                chatId = chats[0].id;
-            } else {
-                const [created] = await conn.query(
-                    'INSERT INTO spher_chats (chat_type, direct_low, direct_high, created_by) VALUES (?,?,?,?)',
-                    ['direct', low, high, user.user_id]
-                );
-                chatId = created.insertId;
-                await conn.query(
-                    'INSERT INTO spher_chat_members (chat_id, user_id, role) VALUES (?,?,?),(?,?,?)',
-                    [chatId, low, 'member', chatId, high, 'member']
-                );
-            }
+            const chatId = created.insertId;
+            await conn.query(
+                'INSERT IGNORE INTO spher_chat_members (chat_id, user_id, role) VALUES (?,?,?),(?,?,?)',
+                [chatId, low, 'member', chatId, high, 'member']
+            );
             await conn.commit();
             res.status(200).json({ success: true, chat_id: String(chatId), peer_spher_number: '+' + String(peers[0].display_number) });
         } catch (error) {
