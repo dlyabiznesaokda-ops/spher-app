@@ -303,17 +303,9 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private String formatMessageTime(String value) {
-        if (value == null || value.isEmpty()) return "";
-        try {
-            String normalized = value.trim().replace(' ', 'T');
-            java.text.SimpleDateFormat input = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
-            input.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date date = input.parse(normalized.length() > 19 ? normalized.substring(0, 19) : normalized);
-            if (date == null) return "";
-            return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(date);
-        } catch (Exception ignored) {
-            return "";
-        }
+        long timestamp = org.telegram.messenger.SpherDialogRepository.parseTimestampMillis(value);
+        if (timestamp <= 0) return "";
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(timestamp));
     }
 
     private void loadMessages() {
