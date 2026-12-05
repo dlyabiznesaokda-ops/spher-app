@@ -563,15 +563,16 @@ public class SpherChatsActivity extends BaseFragment {
         }
         if (android.os.Build.VERSION.SDK_INT >= 23
                 && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQUEST_SPHER_RECORD_AUDIO);
+            if (getParentActivity() != null) {
+                getParentActivity().requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQUEST_SPHER_RECORD_AUDIO);
+            }
             return;
         }
         startVoiceRecorder(context);
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    public void onRequestPermissionsResultFragment(int requestCode, String[] permissions, int[] grantResults) {
         if (requestCode == REQUEST_SPHER_RECORD_AUDIO) {
             Context context = getParentActivity();
             if (context == null) return;
@@ -724,8 +725,7 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     @Override
-    public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
+    public void onActivityResultFragment(int requestCode, int resultCode, Intent data) {
         if (requestCode != REQUEST_SPHER_ATTACHMENT || resultCode != android.app.Activity.RESULT_OK || data == null || data.getData() == null) return;
         Context context = getParentActivity();
         if (context == null || uploadingAttachment) return;
