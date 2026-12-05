@@ -36,6 +36,9 @@ import org.telegram.ui.ActionBar.Theme;
 
 import java.util.List;
 import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.TimeZone;
 
 /**
  * Telegram-inspired Spher shell: familiar chat list, search, avatars,
@@ -54,6 +57,7 @@ public class SpherChatsActivity extends BaseFragment {
     private SpherDialogsAdapter dialogsAdapter;
     private TextView listEmptyView;
     private boolean loading;
+    private String currentAccountId = "";
 
     public SpherChatsActivity(String token) {
         this(token, null, "Чаты");
@@ -276,7 +280,29 @@ public class SpherChatsActivity extends BaseFragment {
         composer.addView(send, sendLp);
         content.addView(composer);
         send.setOnClickListener(v -> sendCurrentMessage(context));
-        loadMessages();
+        SpherApi.getAuthSession(sessionToken, new SpherApi.AuthCallback() {
+            @Override public void onSuccess(org.telegram.messenger.SpherAuthData data) {
+                currentAccountId = data == null || data.accountId == null ? "" : data.accountId;
+                loadMessages();
+            }
+            @Override public void onError(String error) {
+                // Keep the conversation readable even if profile lookup is temporarily unavailable.
+                loadMessages();
+            }
+        });
+    }
+
+    private String formatMessageTime(String value) {
+        if (value == null || value.isEmpty()) return "";
+        try {
+            java.text.SimpleDateFormat input = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            input.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date date = input.parse(value.length() > 19 ? value.substring(0, 19) : value);
+            if (date == null) return "";
+            return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(date);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private void loadMessages() {
@@ -286,15 +312,36 @@ public class SpherChatsActivity extends BaseFragment {
                 items.removeAllViews();
                 if (messages.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
                 for (SpherMessage message : messages) {
-                    TextView bubble = label(getParentActivity(), message.text, 16,
+                    boolean outgoing = currentAccountId != null && !currentAccountId.isEmpty()
+                            && currentAccountId.equals(message.senderId);
+                    LinearLayout bubbleContent = new LinearLayout(getParentActivity());
+                    bubbleContent.setOrientation(LinearLayout.VERTICAL);
+                    bubbleContent.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8),
+                            AndroidUtilities.dp(11), AndroidUtilities.dp(6));
+
+                    TextView body = label(getParentActivity(), message.text, 16,
                             color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
-                    bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(9), AndroidUtilities.dp(13), AndroidUtilities.dp(9));
-                    bubble.setMaxWidth(AndroidUtilities.dp(300));
-                    bubble.setBackground(rounded(color(Theme.key_chat_inBubble, color(Theme.key_windowBackgroundGray, 0xffeeeeee)), 17));
+                    body.setMaxWidth(AndroidUtilities.dp(280));
+                    bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
+
+                    String time = formatMessageTime(message.createdAt);
+                    if (!time.isEmpty()) {
+                        TextView timeView = label(getParentActivity(), time, 11,
+                                color(Theme.key_windowBackgroundWhiteGrayText, 0xff777777));
+                        timeView.setGravity(Gravity.RIGHT);
+                        LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(-1, -2);
+                        timeLp.topMargin = AndroidUtilities.dp(2);
+                        bubbleContent.addView(timeView, timeLp);
+                    }
+
+                    int bubbleColor = outgoing
+                            ? color(Theme.key_chat_outBubble, 0xffd9fdd3)
+                            : color(Theme.key_chat_inBubble, color(Theme.key_windowBackgroundGray, 0xffeeeeee));
+                    bubbleContent.setBackground(rounded(bubbleColor, 17));
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                    lp.gravity = Gravity.LEFT;
+                    lp.gravity = outgoing ? Gravity.RIGHT : Gravity.LEFT;
                     lp.bottomMargin = AndroidUtilities.dp(7);
-                    items.addView(bubble, lp);
+                    items.addView(bubbleContent, lp);
                 }
                 if (!messages.isEmpty()) {
                     String lastReadId = messages.get(messages.size() - 1).id;
