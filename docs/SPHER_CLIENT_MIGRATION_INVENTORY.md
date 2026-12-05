@@ -103,3 +103,14 @@ The adapter must preserve opaque IDs end-to-end and keep Spher identity separate
 ### Current implementation boundary
 
 `SpherApi.getChats()` currently parses `items` into `SpherChat`; `SpherChatsActivity` consumes those objects in its own custom list. This confirms that the current implementation is a separate Spher UI shell, not yet the original Telegram dialog-list pipeline. No launch-flow switch or controller interception is safe until the Spher repository, identity mapping, pagination, unread/read state and update contract exist.
+
+## First Spher-native read-state slice
+
+The feature branch now has a minimal server-owned read-receipt contract:
+
+- `spher_chat_reads` stores one monotonically increasing `last_read_message_id` per (chat, user).
+- `GET /api/chats` returns `last_message_id`, `last_message_sender_id` and `unread_count`. Unread counts exclude the current user's own messages and count only messages newer than that user's read marker.
+- `POST /api/chats/:chatId/read` requires a valid Spher session, verifies membership, verifies that the supplied message belongs to that chat, and advances the marker with `GREATEST` so an older request cannot move it backwards.
+- The Android Spher model/API carries those dialog fields and the current Spher conversation screen submits a read marker after loading history.
+
+This is an isolated Spher-native data slice. It does not convert IDs into Telegram IDs and does not yet connect the original Telegram dialog screen. Remaining work includes automated API/database tests, unread badge presentation, realtime delivery, pagination and race/reconnect handling. The branch has not been built or device-tested as part of this change.
