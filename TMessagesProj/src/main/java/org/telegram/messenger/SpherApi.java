@@ -511,8 +511,12 @@ public class SpherApi {
     }
 
     // Encode opaque Spher IDs as a single URL path segment.
-    private static String encodePathSegment(String value) throws java.io.UnsupportedEncodingException {
-        return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8").replace("+", "%20");
+    private static String encodePathSegment(String value) {
+        try {
+            return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException impossible) {
+            throw new IllegalStateException("UTF-8 encoding is not available", impossible);
+        }
     }
 
     public static void getMessages(String token, String chatId, MessagesCallback callback) {
