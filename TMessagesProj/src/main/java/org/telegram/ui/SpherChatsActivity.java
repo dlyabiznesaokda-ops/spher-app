@@ -24,9 +24,14 @@ import android.widget.Toast;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SpherApi;
+import org.telegram.messenger.SpherDialogRepository;
 import org.telegram.messenger.SpherChat;
 import org.telegram.messenger.SpherMessage;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.Adapters.SpherDialogsAdapter;
+import org.telegram.ui.Components.RecyclerListView;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 
@@ -47,7 +52,9 @@ public class SpherChatsActivity extends BaseFragment {
     private LinearLayout items;
     private EditText messageInput;
     private EditText searchInput;
-    private final ArrayList<SpherChat> cachedChats = new ArrayList<>();
+    private RecyclerListView dialogsList;
+    private SpherDialogsAdapter dialogsAdapter;
+    private TextView listEmptyView;
     private boolean loading;
 
     public SpherChatsActivity(String token) {
@@ -117,12 +124,16 @@ public class SpherChatsActivity extends BaseFragment {
         content.addView(searchWrap);
 
         FrameLayout listArea = new FrameLayout(context);
-        ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
-        items = new LinearLayout(context);
-        items.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(items, new ScrollView.LayoutParams(-1, -2));
-        listArea.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        dialogsList = new RecyclerListView(context);
+        dialogsList.setLayoutManager(new LinearLayoutManager(context));
+        dialogsAdapter = new SpherDialogsAdapter(null, context, getCurrentAccount(),
+                spherChatId -> presentFragment(new SpherChatsActivity(sessionToken, spherChatId, "Чат"), true));
+        dialogsList.setAdapter(dialogsAdapter);
+        listArea.addView(dialogsList, new FrameLayout.LayoutParams(-1, -1));
+
+        listEmptyView = label(context, "Загружаем чаты…", 14, secondary);
+        listEmptyView.setGravity(Gravity.CENTER);
+        listArea.addView(listEmptyView, new FrameLayout.LayoutParams(-1, -1));
 
         TextView compose = label(context, "+", 30, Color.WHITE);
         compose.setGravity(Gravity.CENTER);
@@ -195,83 +206,47 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void loadChats() {
-        if (loading || items == null) return;
+        if (loading || dialogsAdapter == null) return;
         loading = true;
-        items.removeAllViews();
-        addInfo("Загружаем чаты…");
-        SpherApi.getChats(sessionToken, new SpherApi.ChatsCallback() {
-            @Override public void onSuccess(List<SpherChat> chats) {
+        if (listEmptyView != null) {
+            listEmptyView.setText("Загружаем чаты…");
+            listEmptyView.setVisibility(View.VISIBLE);
+        }
+        SpherDialogRepository.load(sessionToken, new SpherDialogRepository.Callback() {
+            @Override public void onSuccess(List<SpherDialogRepository.DialogItem> dialogs) {
                 loading = false;
-                if (items == null) return;
-                cachedChats.clear();
-                cachedChats.addAll(chats);
-                renderChats(searchInput == null || searchInput.getText() == null ? "" : searchInput.getText().toString());
+                if (dialogsAdapter == null) return;
+                dialogsAdapter.setItems(dialogs);
+                updateDialogsEmptyState();
             }
             @Override public void onError(String error) {
                 loading = false;
-                if (items != null) { items.removeAllViews(); addInfo(error == null ? "Не удалось загрузить чаты" : error); }
+                if (listEmptyView != null) {
+                    listEmptyView.setText(error == null ? "Не удалось загрузить чаты" : error);
+                    listEmptyView.setVisibility(View.VISIBLE);
+                }
             }
         });
     }
 
     private void renderChats(String query) {
-        if (items == null || getParentActivity() == null) return;
-        items.removeAllViews();
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        int primary = color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK);
-        int secondary = color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888);
-        int divider = color(Theme.key_divider, 0xffdddddd);
-        int shown = 0;
-        for (SpherChat chat : cachedChats) {
-            String title = chat.getDisplayTitle();
-            String preview = chat.lastMessage == null || "null".equals(chat.lastMessage) ? "Нет сообщений" : chat.lastMessage;
-            if (!q.isEmpty() && !title.toLowerCase(Locale.ROOT).contains(q) && !preview.toLowerCase(Locale.ROOT).contains(q)) continue;
-            shown++;
-            LinearLayout row = new LinearLayout(getParentActivity());
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(14), AndroidUtilities.dp(9));
-            TextView avatar = label(getParentActivity(), initials(title), 18, Color.WHITE);
-            avatar.setGravity(Gravity.CENTER);
-            avatar.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            avatar.setBackground(rounded(avatarColor(title), 28));
-            row.addView(avatar, new LinearLayout.LayoutParams(AndroidUtilities.dp(52), AndroidUtilities.dp(52)));
+        if (dialogsAdapter == null) return;
+        dialogsAdapter.setFilter(query);
+        updateDialogsEmptyState();
+    }
 
-            LinearLayout textCol = new LinearLayout(getParentActivity());
-            textCol.setOrientation(LinearLayout.VERTICAL);
-            textCol.setPadding(AndroidUtilities.dp(12), 0, 0, 0);
-            TextView name = label(getParentActivity(), title, 16, primary);
-            name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            TextView last = label(getParentActivity(), preview, 14, secondary);
-            last.setMaxLines(1);
-            last.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            textCol.addView(name);
-            LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(-1, -2);
-            previewLp.topMargin = AndroidUtilities.dp(4);
-            textCol.addView(last, previewLp);
-            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-            row.setBackground(Theme.createSelectorDrawable(color(Theme.key_listSelector, 0x11000000), 0));
-            items.addView(row, new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(72)));
-            View line = new View(getParentActivity());
-            line.setBackgroundColor(divider);
-            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(0.5f));
-            lineLp.leftMargin = AndroidUtilities.dp(78);
-            items.addView(line, lineLp);
-            row.setOnClickListener(v -> presentFragment(new SpherChatsActivity(sessionToken, chat.id, title), true));
+    private void updateDialogsEmptyState() {
+        if (listEmptyView == null || dialogsAdapter == null) return;
+        if (dialogsAdapter.getItemCount() == 0) {
+            String query = searchInput == null || searchInput.getText() == null
+                    ? "" : searchInput.getText().toString().trim();
+            listEmptyView.setText(query.isEmpty()
+                    ? "Пока нет чатов. Нажми +, чтобы начать диалог."
+                    : "Ничего не найдено.");
+            listEmptyView.setVisibility(View.VISIBLE);
+        } else {
+            listEmptyView.setVisibility(View.GONE);
         }
-        if (shown == 0) addInfo(q.isEmpty() ? "Пока нет чатов. Нажми +, чтобы начать диалог." : "Ничего не найдено.");
-    }
-
-    private String initials(String title) {
-        if (title == null || title.trim().isEmpty()) return "S";
-        String[] words = title.trim().split("\\s+");
-        return words.length > 1 ? (words[0].substring(0, 1) + words[1].substring(0, 1)).toUpperCase(Locale.ROOT)
-                : title.substring(0, 1).toUpperCase(Locale.ROOT);
-    }
-
-    private int avatarColor(String value) {
-        int[] colors = {0xff3390ec, 0xffe17076, 0xff50a88b, 0xffa875d1, 0xffd69b43, 0xff4c9eae};
-        return colors[Math.abs(value == null ? 0 : value.hashCode()) % colors.length];
     }
 
     private void buildConversation(Context context) {
