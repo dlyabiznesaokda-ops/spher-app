@@ -420,6 +420,8 @@ public class SpherChatsActivity extends BaseFragment {
                 if (items == null || activity == null) return;
                 List<org.telegram.messenger.SpherMessagePresentation> presentation =
                         org.telegram.messenger.SpherMessagePresentation.from(messages, currentAccountId);
+                Map<String, SpherMessage> messagesById = new HashMap<>();
+                for (SpherMessage source : messages) messagesById.put(source.id, source);
                 items.removeAllViews();
                 if (presentation.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
                 for (org.telegram.messenger.SpherMessagePresentation message : presentation) {
@@ -429,9 +431,20 @@ public class SpherChatsActivity extends BaseFragment {
                     bubbleContent.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8),
                             AndroidUtilities.dp(11), AndroidUtilities.dp(6));
 
-                    TextView body = label(activity, message.text, 16,
+                    SpherMessage sourceMessage = messagesById.get(message.id);
+                    boolean hasAttachment = sourceMessage != null && sourceMessage.hasAttachment();
+                    String displayText = hasAttachment
+                            ? (sourceMessage.attachmentFileName.isEmpty() ? message.text : sourceMessage.attachmentFileName)
+                            : message.text;
+                    TextView body = label(activity, displayText, 16,
                             color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
                     body.setMaxWidth(AndroidUtilities.dp(280));
+                    if (hasAttachment) {
+                        body.setCompoundDrawablePadding(AndroidUtilities.dp(6));
+                        body.setText(displayText + "  ·  " + Math.max(1, sourceMessage.attachmentFileSize / 1024) + " КБ");
+                        body.setTextColor(0xff3390ec);
+                        body.setOnClickListener(v -> downloadSpherAttachment(activity, sourceMessage));
+                    }
                     bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
 
                     String time = message.timestampMillis > 0
