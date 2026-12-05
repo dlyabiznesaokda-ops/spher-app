@@ -386,12 +386,15 @@ app.get('/api/health', (req, res) => {
 // Phone auth API: the verified phone is linked to the user's private SpherAuthBot chat.
 // Login codes are delivered in Telegram; no SMS-provider credentials are exposed to the app.
 app.post('/api/auth/phone/request', async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
-    if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер в международном формате, например +77001234567' });
+    const phone = normalizeLoginIdentifier(req.body?.phone);
+    if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер телефона или номер Spher в формате +222000001' });
     try {
+        const isSpherNumber = /^\\+222\\d{6}$/.test(phone);
         const [accounts] = await pool.query(
-            'SELECT telegram_user_id FROM spher_accounts WHERE phone = ? LIMIT 1',
-            [phone]
+            isSpherNumber
+                ? 'SELECT telegram_user_id FROM spher_accounts WHERE spher_number = ? LIMIT 1'
+                : 'SELECT telegram_user_id FROM spher_accounts WHERE phone = ? LIMIT 1',
+            [isSpherNumber ? Number(phone.slice(1)) : phone]
         );
         if (!accounts.length || !accounts[0].telegram_user_id) {
             return res.status(409).json({
@@ -424,7 +427,8 @@ app.post('/api/auth/phone/request', async (req, res) => {
 });
 
 app.post('/api/auth/phone/verify', async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
+    const phone = normalizeLoginIdentifier(req.body?.phone);
+    const isSpherNumber = /^\\+222\\d{6}$/.test(phone || '');
     const code = String(req.body?.code || '').trim();
     const displayName = String(req.body?.display_name || '').trim().slice(0, 120) || null;
     if (!phone || !/^\d{6}$/.test(code)) {
@@ -444,8 +448,10 @@ app.post('/api/auth/phone/verify', async (req, res) => {
         }
         await connection.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE id = ?', [codes[0].id]);
         let [accounts] = await connection.query(
-            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
-            [phone]
+            isSpherNumber
+                ? 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE spher_number = ? LIMIT 1 FOR UPDATE'
+                : 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
+            [isSpherNumber ? Number(phone.slice(1)) : phone]
         );
         if (!accounts.length) {
             await connection.rollback();
@@ -575,6 +581,16 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 // === Собственная авторизация Spher (без Telegram) ===
+function normalizeLoginIdentifier(raw) {
+    if (!raw) return null;
+    let value = String(raw).trim().replace(/[\\s()-]/g, '');
+    if (value.startsWith('00')) value = '+' + value.slice(2);
+    if (!value.startsWith('+') && /^222\\d{6}$/.test(value)) value = '+' + value;
+    // Public Spher IDs use +222 followed by six digits (for example +222000001).
+    if (/^\\+222\\d{6}$/.test(value)) return value;
+    return normalizePhone(value);
+}
+
 function normalizePhone(raw) {
     if (!raw) return null;
     let p = String(raw).replace(/[^\d+]/g, '');
