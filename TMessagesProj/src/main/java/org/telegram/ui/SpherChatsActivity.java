@@ -323,6 +323,15 @@ public class SpherChatsActivity extends BaseFragment {
                     lp.bottomMargin = AndroidUtilities.dp(7);
                     items.addView(bubble, lp);
                 }
+                if (!messages.isEmpty()) {
+                    String lastReadId = messages.get(messages.size() - 1).id;
+                    SpherApi.markChatRead(sessionToken, chatId, lastReadId, new SpherApi.ActionCallback() {
+                        @Override public void onSuccess(String ignored) {}
+                        @Override public void onError(String error) {
+                            android.util.Log.w("SpherChatsActivity", "Read receipt failed: " + error);
+                        }
+                    });
+                }
             }
             @Override public void onError(String error) {
                 if (items != null) { items.removeAllViews(); addInfo(error == null ? "Не удалось загрузить сообщения" : error); }
