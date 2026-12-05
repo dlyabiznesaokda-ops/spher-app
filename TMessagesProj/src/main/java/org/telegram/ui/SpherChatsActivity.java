@@ -63,6 +63,7 @@ public class SpherChatsActivity extends BaseFragment {
     private TextView listEmptyView;
     private LinearLayout newChatPanel;
     private boolean loading;
+    private boolean chatsLoadFailed;
     private int dialogsLoadGeneration;
     private boolean hasResumedOnce;
     private String currentAccountId = "";
@@ -168,6 +169,7 @@ public class SpherChatsActivity extends BaseFragment {
 
         listEmptyView = label(context, "Загружаем чаты…", 14, secondary);
         listEmptyView.setGravity(Gravity.CENTER);
+        listEmptyView.setClickable(false);
         listArea.addView(listEmptyView, new FrameLayout.LayoutParams(-1, -1));
 
         TextView compose = label(context, "+", 30, Color.WHITE);
@@ -247,15 +249,19 @@ public class SpherChatsActivity extends BaseFragment {
     private void loadChats() {
         if (loading || dialogsAdapter == null) return;
         loading = true;
+        chatsLoadFailed = false;
         final int requestGeneration = ++dialogsLoadGeneration;
         if (listEmptyView != null) {
             listEmptyView.setText("Загружаем чаты…");
+            listEmptyView.setOnClickListener(null);
+            listEmptyView.setClickable(false);
             listEmptyView.setVisibility(View.VISIBLE);
         }
         SpherDialogRepository.load(sessionToken, new SpherDialogRepository.Callback() {
             @Override public void onSuccess(List<SpherDialogRepository.DialogItem> dialogs) {
                 if (requestGeneration != dialogsLoadGeneration) return;
                 loading = false;
+                chatsLoadFailed = false;
                 if (dialogsAdapter == null) return;
                 dialogsAdapter.setItems(dialogs);
                 updateDialogsEmptyState();
@@ -263,8 +269,11 @@ public class SpherChatsActivity extends BaseFragment {
             @Override public void onError(String error) {
                 if (requestGeneration != dialogsLoadGeneration) return;
                 loading = false;
+                chatsLoadFailed = true;
                 if (listEmptyView != null) {
-                    listEmptyView.setText(error == null ? "Не удалось загрузить чаты" : error);
+                    listEmptyView.setText("Не удалось загрузить чаты. Нажми, чтобы повторить.");
+                    listEmptyView.setClickable(true);
+                    listEmptyView.setOnClickListener(view -> loadChats());
                     listEmptyView.setVisibility(View.VISIBLE);
                 }
             }
