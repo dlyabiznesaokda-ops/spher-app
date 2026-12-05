@@ -569,6 +569,10 @@ public class SpherApi {
         });
     }
 
+    public static String getAttachmentUrl(String chatId, String attachmentId) {
+        return BASE_URL + "/api/chats/" + encodePathSegment(chatId) + "/attachments/" + encodePathSegment(attachmentId);
+    }
+
     public static void downloadAttachment(String token, String chatId, String attachmentId,
                                           AttachmentDownloadCallback callback) {
         executor.execute(() -> {
