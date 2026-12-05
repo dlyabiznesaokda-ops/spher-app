@@ -374,14 +374,12 @@ public class SpherApi {
 
     public static void deleteContact(String token, String contactUserId, ActionCallback callback) {
         executor.execute(() -> {
-            executor.execute(() -> {
-                try {
-                    authenticatedRequest("/api/contacts/" + encodePathSegment(contactUserId), "DELETE", token, null);
-                    mainHandler.post(() -> callback.onSuccess(contactUserId));
-                } catch (Exception e) {
-                    mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось удалить контакт" : e.getMessage()));
-                }
-            });
+            try {
+                authenticatedRequest("/api/contacts/" + encodePathSegment(contactUserId), "DELETE", token, null);
+                mainHandler.post(() -> callback.onSuccess(contactUserId));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось удалить контакт" : e.getMessage()));
+            }
         });
     }
 
