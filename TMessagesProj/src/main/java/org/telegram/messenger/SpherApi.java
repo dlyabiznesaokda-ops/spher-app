@@ -373,7 +373,7 @@ public class SpherApi {
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("last_read_message_id", lastReadMessageId);
-                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/read", "POST", token, payload);
+                JSONObject result = authenticatedRequest("/api/chats/" + encodePathSegment(chatId) + "/read", "POST", token, payload);
                 String value = result.optString("last_read_message_id", lastReadMessageId);
                 mainHandler.post(() -> callback.onSuccess(value));
             } catch (Exception e) {
@@ -382,10 +382,15 @@ public class SpherApi {
         });
     }
 
+    // Encode opaque Spher IDs as a single URL path segment.
+    private static String encodePathSegment(String value) throws java.io.UnsupportedEncodingException {
+        return java.net.URLEncoder.encode(value == null ? "" : value, "UTF-8").replace("+", "%20");
+    }
+
     public static void getMessages(String token, String chatId, MessagesCallback callback) {
         executor.execute(() -> {
             try {
-                org.json.JSONArray array = authenticatedRequest("/api/chats/" + chatId + "/messages?limit=100", "GET", token, null).optJSONArray("items");
+                org.json.JSONArray array = authenticatedRequest("/api/chats/" + encodePathSegment(chatId) + "/messages?limit=100", "GET", token, null).optJSONArray("items");
                 java.util.ArrayList<SpherMessage> messages = new java.util.ArrayList<>();
                 if (array != null) for (int i = 0; i < array.length(); i++) {
                     JSONObject item = array.getJSONObject(i);
@@ -402,7 +407,7 @@ public class SpherApi {
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("text", text);
-                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/messages", "POST", token, payload);
+                JSONObject result = authenticatedRequest("/api/chats/" + encodePathSegment(chatId) + "/messages", "POST", token, payload);
                 JSONObject message = result.optJSONObject("message");
                 String id = message == null ? "" : message.optString("id", "");
                 mainHandler.post(() -> callback.onSuccess(id));
