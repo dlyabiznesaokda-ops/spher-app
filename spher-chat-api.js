@@ -283,6 +283,112 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     app.post('/api/chats/group', (req, res) => createMultiUserChat(req, res, 'group'));
     app.post('/api/chats/channel', (req, res) => createMultiUserChat(req, res, 'channel'));
 
+    // Group/channel membership management. All operations require current membership.
+    app.get('/api/chats/:chatId/members', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const [items] = await pool.query(
+                `SELECT m.user_id, m.role, m.joined_at,
+                        CONCAT('+', COALESCE(a.admin_number, a.spher_number)) AS spher_number,
+                        a.telegram_username AS username
+                 FROM spher_chat_members m
+                 JOIN spher_accounts a ON a.user_id = m.user_id
+                 WHERE m.chat_id = ?
+                 ORDER BY FIELD(m.role, 'owner', 'admin', 'member'), m.joined_at ASC
+                 LIMIT 100`,
+                [chatId]
+            );
+            res.json({ success: true, my_role: membership.role, items });
+        } catch (error) {
+            console.error('Spher chat members list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить участников' });
+        }
+    });
+
+    app.post('/api/chats/:chatId/members', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            if (!['owner', 'admin'].includes(membership.role)) return res.status(403).json({ error: 'Добавлять участников могут только администраторы' });
+            const number = String(req.body?.spher_number || '').replace(/^\\+/, '').trim();
+            if (!/^\\d{9,15}$/.test(number)) return res.status(400).json({ error: 'Укажи корректный номер Spher' });
+            const [chats] = await pool.query('SELECT chat_type FROM spher_chats WHERE id = ? LIMIT 1', [chatId]);
+            if (!chats.length || chats[0].chat_type === 'direct') return res.status(400).json({ error: 'Участников можно добавлять только в группы и каналы' });
+            const [accounts] = await pool.query(
+                'SELECT user_id FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+                [number, number]
+            );
+            if (!accounts.length) return res.status(404).json({ error: 'Пользователь Spher не найден' });
+            const targetId = String(accounts[0].user_id);
+            const [existing] = await pool.query('SELECT user_id FROM spher_chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1', [chatId, targetId]);
+            if (existing.length) return res.status(409).json({ error: 'Пользователь уже состоит в чате' });
+            const [countRows] = await pool.query('SELECT COUNT(*) AS total FROM spher_chat_members WHERE chat_id = ?', [chatId]);
+            if (Number(countRows[0].total) >= 100) return res.status(400).json({ error: 'Достигнут лимит в 100 участников' });
+            await pool.query('INSERT INTO spher_chat_members (chat_id, user_id, role) VALUES (?, ?, ?)', [chatId, targetId, 'member']);
+            res.status(201).json({ success: true, user_id: targetId });
+        } catch (error) {
+            console.error('Spher chat member add error:', error);
+            res.status(500).json({ error: 'Не удалось добавить участника' });
+        }
+    });
+
+    app.patch('/api/chats/:chatId/members/:memberId/role', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            const memberId = String(req.params.memberId || '');
+            const role = String(req.body?.role || '');
+            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
+            if (!['admin', 'member'].includes(role)) return res.status(400).json({ error: 'Недопустимая роль' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            if (membership.role !== 'owner') return res.status(403).json({ error: 'Назначать администраторов может только создатель' });
+            const [target] = await pool.query('SELECT role FROM spher_chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1', [chatId, memberId]);
+            if (!target.length) return res.status(404).json({ error: 'Участник не найден' });
+            if (target[0].role === 'owner') return res.status(400).json({ error: 'Нельзя изменить роль создателя' });
+            await pool.query('UPDATE spher_chat_members SET role = ? WHERE chat_id = ? AND user_id = ?', [role, chatId, memberId]);
+            res.json({ success: true, user_id: memberId, role });
+        } catch (error) {
+            console.error('Spher chat member role error:', error);
+            res.status(500).json({ error: 'Не удалось изменить роль' });
+        }
+    });
+
+    app.delete('/api/chats/:chatId/members/:memberId', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            const memberId = String(req.params.memberId || '');
+            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const isSelf = String(user.user_id) === memberId;
+            const [target] = await pool.query('SELECT role FROM spher_chat_members WHERE chat_id = ? AND user_id = ? LIMIT 1', [chatId, memberId]);
+            if (!target.length) return res.status(404).json({ error: 'Участник не найден' });
+            if (target[0].role === 'owner') return res.status(400).json({ error: 'Создатель не может покинуть чат до передачи прав' });
+            if (!isSelf) {
+                if (membership.role === 'member') return res.status(403).json({ error: 'Недостаточно прав' });
+                if (membership.role === 'admin' && target[0].role !== 'member') return res.status(403).json({ error: 'Администратор может удалить только участника' });
+            }
+            await pool.query('DELETE FROM spher_chat_members WHERE chat_id = ? AND user_id = ?', [chatId, memberId]);
+            res.json({ success: true, left: isSelf });
+        } catch (error) {
+            console.error('Spher chat member remove error:', error);
+            res.status(500).json({ error: 'Не удалось удалить участника' });
+        }
+    });
+
     // Contacts are private to each Spher account; only public Spher numbers are exposed.
     await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_contacts (
