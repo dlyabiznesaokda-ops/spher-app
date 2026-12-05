@@ -401,6 +401,61 @@ public class SpherApi {
         });
     }
 
+    public interface ChatMembersCallback {
+        void onSuccess(java.util.List<SpherChatMember> members, String myRole);
+        void onError(String error);
+    }
+
+    public static void getChatMembers(String token, String chatId, ChatMembersCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chats/" + encodePathSegment(chatId) + "/members", "GET", token, null);
+                org.json.JSONArray rows = result.optJSONArray("items");
+                java.util.List<SpherChatMember> members = new java.util.ArrayList<>();
+                if (rows != null) for (int i = 0; i < rows.length(); i++) {
+                    JSONObject item = rows.optJSONObject(i);
+                    if (item != null) members.add(new SpherChatMember(
+                            item.optString("user_id", ""),
+                            item.optString("spher_number", ""),
+                            item.optString("username", ""),
+                            item.optString("role", "member")));
+                }
+                String role = result.optString("my_role", "member");
+                mainHandler.post(() -> callback.onSuccess(members, role));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось загрузить участников" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void addChatMember(String token, String chatId, String spherNumber, ActionCallback callback) {
+        JSONObject payload = new JSONObject();
+        try { payload.put("spher_number", spherNumber); } catch (Exception ignored) {}
+        executeChatMemberAction("/api/chats/" + encodePathSegment(chatId) + "/members", "POST", token, payload, "Не удалось добавить участника", callback);
+    }
+
+    public static void setChatMemberRole(String token, String chatId, String memberId, String role, ActionCallback callback) {
+        JSONObject payload = new JSONObject();
+        try { payload.put("role", role); } catch (Exception ignored) {}
+        executeChatMemberAction("/api/chats/" + encodePathSegment(chatId) + "/members/" + encodePathSegment(memberId) + "/role", "PATCH", token, payload, "Не удалось изменить роль", callback);
+    }
+
+    public static void removeChatMember(String token, String chatId, String memberId, ActionCallback callback) {
+        executeChatMemberAction("/api/chats/" + encodePathSegment(chatId) + "/members/" + encodePathSegment(memberId), "DELETE", token, null, "Не удалось удалить участника", callback);
+    }
+
+    private static void executeChatMemberAction(String path, String method, String token, JSONObject payload,
+                                                String fallback, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                authenticatedRequest(path, method, token, payload);
+                mainHandler.post(() -> callback.onSuccess(""));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? fallback : e.getMessage()));
+            }
+        });
+    }
+
     public static void createGroup(String token, String title, java.util.List<String> memberNumbers, ActionCallback callback) {
         createMultiUserChat("/api/chats/group", token, title, memberNumbers, callback);
     }
