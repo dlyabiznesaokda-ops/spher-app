@@ -108,7 +108,8 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
         dialog.unread_count = item.unreadCount;
         dialog.date = parseUnixSeconds(item.lastMessageAt);
         cell.setDialog(dialog);
-        cell.setContentDescription(item.title + (item.lastMessage.isEmpty() ? "" : ", " + item.lastMessage));
+        String preview = item.lastMessage == null ? "" : item.lastMessage;
+        cell.setContentDescription(item.title + (preview.isEmpty() ? "" : ", " + preview));
         cell.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -129,7 +130,8 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
         }
         // Spher timestamps are ISO-8601. Parse the stable date/time prefix
         // without relying on newer Android java.time APIs.
-        String normalized = value.length() >= 19 ? value.substring(0, 19) : value;
+        String normalized = value.trim().replace(' ', 'T');
+        normalized = normalized.length() >= 19 ? normalized.substring(0, 19) : normalized;
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
         format.setTimeZone(TimeZone.getTimeZone("UTC"));
         ParsePosition position = new ParsePosition(0);
