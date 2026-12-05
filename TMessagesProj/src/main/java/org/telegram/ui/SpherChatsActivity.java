@@ -7,6 +7,12 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.content.Intent;
+import android.app.DownloadManager;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -36,6 +42,10 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.Locale;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -55,6 +65,10 @@ public class SpherChatsActivity extends BaseFragment {
     private ScrollView messageScroll;
     private EditText messageInput;
     private TextView sendButton;
+    private TextView attachButton;
+    private boolean uploadingAttachment;
+    private int attachmentRequestGeneration;
+    private static final int REQUEST_SPHER_ATTACHMENT = 7301;
     private boolean sendingMessage;
     private int messagesLoadGeneration;
     private int sendRequestGeneration;
@@ -85,6 +99,8 @@ public class SpherChatsActivity extends BaseFragment {
         // Invalidate callbacks before the fragment's views are released.
         messagesLoadGeneration++;
         sendRequestGeneration++;
+        attachmentRequestGeneration++;
+        uploadingAttachment = false;
         dialogsLoadGeneration++;
         loading = false;
         sendingMessage = false;
@@ -353,6 +369,13 @@ public class SpherChatsActivity extends BaseFragment {
         messageInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
         messageInput.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
         messageInput.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 22));
+        TextView attach = label(context, "+", 25, color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
+        attach.setGravity(Gravity.CENTER);
+        attach.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 24));
+        attachButton = attach;
+        LinearLayout.LayoutParams attachLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42));
+        attachLp.rightMargin = AndroidUtilities.dp(7);
+        composer.addView(attach, attachLp);
         composer.addView(messageInput, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView send = label(context, "➤", 22, Color.WHITE);
         send.setGravity(Gravity.CENTER);
@@ -361,6 +384,7 @@ public class SpherChatsActivity extends BaseFragment {
         sendLp.leftMargin = AndroidUtilities.dp(8);
         composer.addView(send, sendLp);
         content.addView(composer);
+        attach.setOnClickListener(v -> chooseSpherAttachment());
         send.setOnClickListener(v -> sendCurrentMessage(context));
         messageInput.setOnEditorActionListener((view, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEND) {
@@ -459,6 +483,96 @@ public class SpherChatsActivity extends BaseFragment {
                 }
             }
         });
+    }
+
+    private void chooseSpherAttachment() {
+        if (uploadingAttachment || getParentActivity() == null) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/jpeg", "image/png", "image/webp", "application/pdf"});
+        startActivityForResult(intent, REQUEST_SPHER_ATTACHMENT);
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SPHER_ATTACHMENT || resultCode != android.app.Activity.RESULT_OK || data == null || data.getData() == null) return;
+        Context context = getParentActivity();
+        if (context == null || uploadingAttachment) return;
+        Uri uri = data.getData();
+        try {
+            String mime = context.getContentResolver().getType(uri);
+            if (mime == null) mime = "";
+            String fileName = "attachment";
+            try (Cursor cursor = context.getContentResolver().query(uri, null, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (nameIndex >= 0) fileName = cursor.getString(nameIndex);
+                }
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new Exception("Не удалось открыть файл");
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (output.size() + count > 4 * 1024 * 1024) throw new Exception("Максимальный размер файла — 4 МБ");
+                    output.write(buffer, 0, count);
+                }
+            }
+            uploadSpherAttachment(context, fileName, mime, output.toByteArray());
+        } catch (Exception error) {
+            Toast.makeText(context, error.getMessage() == null ? "Не удалось прочитать файл" : error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void uploadSpherAttachment(Context context, String fileName, String mime, byte[] bytes) {
+        uploadingAttachment = true;
+        final int request = ++attachmentRequestGeneration;
+        if (attachButton != null) {
+            attachButton.setEnabled(false);
+            attachButton.setText("…");
+        }
+        SpherApi.uploadAttachment(sessionToken, chatId, fileName, mime, bytes, new SpherApi.AttachmentCallback() {
+            @Override public void onSuccess(String messageId, String attachmentId, String uploadedName, String mimeType) {
+                if (request != attachmentRequestGeneration) return;
+                uploadingAttachment = false;
+                if (attachButton != null) {
+                    attachButton.setEnabled(true);
+                    attachButton.setText("+");
+                }
+                loadMessages();
+            }
+            @Override public void onError(String error) {
+                if (request != attachmentRequestGeneration) return;
+                uploadingAttachment = false;
+                if (attachButton != null) {
+                    attachButton.setEnabled(true);
+                    attachButton.setText("+");
+                }
+                Toast.makeText(context, error == null ? "Не удалось отправить файл" : error, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void downloadSpherAttachment(Context context, SpherMessage message) {
+        try {
+            DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (manager == null) throw new Exception("Загрузка файлов недоступна");
+            Uri uri = Uri.parse(SpherApi.getAttachmentUrl(chatId, message.attachmentId));
+            DownloadManager.Request request = new DownloadManager.Request(uri);
+            request.addRequestHeader("Authorization", "Bearer " + sessionToken);
+            request.setTitle(message.attachmentFileName.isEmpty() ? "Файл Spher" : message.attachmentFileName);
+            request.setDescription("Загрузка из чата Spher");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+                    message.attachmentFileName.isEmpty() ? "spher-file" : message.attachmentFileName);
+            manager.enqueue(request);
+            Toast.makeText(context, "Файл загружается в папку Downloads", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            Toast.makeText(context, error.getMessage() == null ? "Не удалось начать загрузку" : error.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void sendCurrentMessage(Context context) {
