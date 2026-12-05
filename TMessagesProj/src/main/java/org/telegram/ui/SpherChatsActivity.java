@@ -366,7 +366,7 @@ public class SpherChatsActivity extends BaseFragment {
                 if (messageScroll != null) {
                     messageScroll.post(() -> messageScroll.fullScroll(View.FOCUS_DOWN));
                 }
-                if (!messages.isEmpty()) {
+                if (!presentation.isEmpty()) {
                     String lastReadId = presentation.get(presentation.size() - 1).id;
                     SpherApi.markChatRead(sessionToken, chatId, lastReadId, new SpherApi.ActionCallback() {
                         @Override public void onSuccess(String ignored) {}
