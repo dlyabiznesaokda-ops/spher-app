@@ -161,7 +161,31 @@ async function telegramCall(method, body) {
     return data.result;
 }
 
-async function issueSpherCode(chatId, telegramUserId, username) {
+async function sendSpherBotMenu(chatId, text) {
+    await telegramCall('sendMessage', {
+        chat_id: chatId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+        reply_markup: {
+            inline_keyboard: [
+                [{ text: '🔐 Получить код', callback_data: 'spher_get_code' }],
+                [{ text: '📱 Мой номер', callback_data: 'spher_my_number' }],
+                [{ text: '❔ Помощь', callback_data: 'spher_help' }]
+            ]
+        }
+    });
+}
+
+async function issueSpherCode(chatId, telegramUserId) {
+    const [recent] = await pool.query(
+        'SELECT id FROM spher_auth_codes WHERE telegram_user_id = ? AND used_at IS NULL AND created_at > DATE_SUB(NOW(), INTERVAL 45 SECOND) LIMIT 1',
+        [String(telegramUserId)]
+    );
+    if (recent.length) {
+        await sendSpherBotMenu(chatId, '⏳ <b>Подожди немного</b>\n\nНовый код можно запросить через 45 секунд.');
+        return;
+    }
     const code = makeCode();
     await pool.query(
         'UPDATE spher_auth_codes SET used_at = NOW() WHERE telegram_user_id = ? AND used_at IS NULL',
@@ -171,23 +195,72 @@ async function issueSpherCode(chatId, telegramUserId, username) {
         'INSERT INTO spher_auth_codes (telegram_user_id, code_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))',
         [String(telegramUserId), hashSecret(code)]
     );
-    const greeting = 'Добро пожаловать в Spher!\n\nТвой одноразовый код входа: ' + code +
-        '\n\nВведи его в приложении Spher. Код действует 10 минут и может быть использован один раз.\nНикому не отправляй этот код.';
-    await telegramCall('sendMessage', { chat_id: chatId, text: greeting });
+    await sendSpherBotMenu(chatId,
+        '🔐 <b>Код входа Spher</b>\n\n' +
+        '<code>' + code + '</code>\n\n' +
+        'Введи этот код в приложении Spher.\n' +
+        '⏱ Действует 10 минут и используется один раз.\n' +
+        '🛡 Никому не пересылай код — даже сотрудникам поддержки.'
+    );
+}
+
+async function sendSpherNumber(chatId, telegramUserId) {
+    const [accounts] = await pool.query(
+        'SELECT spher_number, admin_number, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
+        [String(telegramUserId)]
+    );
+    if (!accounts.length || !accounts[0].spher_number) {
+        await sendSpherBotMenu(chatId,
+            '📱 <b>Номер Spher пока не создан</b>\n\nСначала получи код и войди в приложение Spher. После регистрации здесь появится твой постоянный номер.');
+        return;
+    }
+    const account = accounts[0];
+    await sendSpherBotMenu(chatId,
+        '✨ <b>Твой профиль Spher</b>\n\n' +
+        '📱 Номер: <code>+' + String(account.admin_number || account.spher_number) + '</code>\n' +
+        '⭐ Spher Stars: <b>' + Number(account.stars_balance || 0) + '</b>\n' +
+        (account.premium_until ? '💎 Premium активен' : '💠 Premium не подключён')
+    );
 }
 
 async function handleSpherBotUpdate(update) {
+    if (update.callback_query) {
+        const query = update.callback_query;
+        const chatId = query.message?.chat?.id;
+        await telegramCall('answerCallbackQuery', { callback_query_id: query.id });
+        if (!chatId || !query.from) return;
+        if (query.data === 'spher_get_code') return issueSpherCode(chatId, query.from.id);
+        if (query.data === 'spher_my_number') return sendSpherNumber(chatId, query.from.id);
+        if (query.data === 'spher_help') {
+            return sendSpherBotMenu(chatId,
+                '❔ <b>Помощь по Spher</b>\n\n' +
+                '• Нажми «Получить код», чтобы войти.\n' +
+                '• После регистрации кнопка «Мой номер» покажет твой постоянный номер.\n' +
+                '• Код действует 10 минут и работает один раз.\n\n' +
+                'Если возникла проблема, обратись в поддержку Spher.'
+            );
+        }
+        return;
+    }
+
     const message = update.message;
     if (!message || !message.chat || !message.from || typeof message.text !== 'string') return;
     if (message.chat.type !== 'private') return;
     const command = message.text.trim().split(/\s+/)[0].toLowerCase();
     if (command === '/start' || command === '/start@spherauthbot') {
-        await issueSpherCode(message.chat.id, message.from.id, message.from.username || null);
+        await sendSpherBotMenu(message.chat.id,
+            '🔷 <b>SPHER — твой личный мессенджер</b>\n\n' +
+            'Добро пожаловать! Здесь ты можешь получить код для входа и посмотреть свой постоянный номер Spher.\n\n' +
+            'Выбери действие ниже 👇'
+        );
+    } else if (command === '/code' || command === '/code@spherauthbot') {
+        await issueSpherCode(message.chat.id, message.from.id);
+    } else if (command === '/number' || command === '/number@spherauthbot') {
+        await sendSpherNumber(message.chat.id, message.from.id);
     } else if (command === '/help' || command === '/help@spherauthbot') {
-        await telegramCall('sendMessage', {
-            chat_id: message.chat.id,
-            text: 'Для входа в Spher отправь /start. Бот выдаст одноразовый код, который нужно ввести в приложении.'
-        });
+        await sendSpherBotMenu(message.chat.id,
+            '❔ <b>Помощь по Spher</b>\n\nИспользуй кнопки меню: «Получить код» и «Мой номер».'
+        );
     }
 }
 
@@ -211,7 +284,7 @@ async function pollSpherBot() {
             const updates = await telegramCall('getUpdates', {
                 offset: telegramUpdateOffset,
                 timeout: 25,
-                allowed_updates: ['message']
+                allowed_updates: ['message', 'callback_query']
             });
             for (const update of updates) {
                 telegramUpdateOffset = Math.max(telegramUpdateOffset, update.update_id + 1);
@@ -240,6 +313,119 @@ app.get('/api/health', (req, res) => {
         botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
         botPollingStarted: telegramPollingStarted
     });
+});
+
+// Phone auth API used by the Android client. SMS delivery requires Twilio Verify credentials in Render.
+function getTwilioConfig() {
+    const accountSid = process.env.TWILIO_ACCOUNT_SID;
+    const authToken = process.env.TWILIO_AUTH_TOKEN;
+    const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID;
+    if (!accountSid || !authToken || !verifySid) return null;
+    return { accountSid, authToken, verifySid };
+}
+
+async function twilioVerifyRequest(path, fields) {
+    const config = getTwilioConfig();
+    if (!config) throw new Error('SMS_PROVIDER_NOT_CONFIGURED');
+    const response = await fetch(
+        'https://verify.twilio.com/v2/Services/' + config.verifySid + path,
+        {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Basic ' + Buffer.from(config.accountSid + ':' + config.authToken).toString('base64'),
+                'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: new URLSearchParams(fields).toString()
+        }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || 'SMS provider request failed');
+    return data;
+}
+
+app.post('/api/auth/phone/request', async (req, res) => {
+    const phone = normalizePhone(req.body?.phone);
+    if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер в международном формате, например +77001234567' });
+    if (!getTwilioConfig()) return res.status(503).json({ success: false, error: 'SMS-вход пока не настроен. Используй вход через @SpherAuthBot или дождись настройки SMS-провайдера.' });
+    try {
+        const result = await twilioVerifyRequest('/Verifications', { To: phone, Channel: 'sms' });
+        return res.json({ success: true, status: result.status || 'pending', phone });
+    } catch (error) {
+        console.error('Spher SMS request failed:', error.message);
+        return res.status(502).json({ success: false, error: 'Не удалось отправить SMS. Проверь номер и попробуй позже.' });
+    }
+});
+
+app.post('/api/auth/phone/verify', async (req, res) => {
+    const phone = normalizePhone(req.body?.phone);
+    const code = String(req.body?.code || '').trim();
+    const displayName = String(req.body?.display_name || '').trim().slice(0, 120) || null;
+    if (!phone || !/^\d{4,10}$/.test(code)) return res.status(400).json({ success: false, error: 'Проверь номер телефона и код подтверждения.' });
+    if (!getTwilioConfig()) return res.status(503).json({ success: false, error: 'SMS-вход пока не настроен на сервере.' });
+    try {
+        const verification = await twilioVerifyRequest('/VerificationCheck', { To: phone, Code: code });
+        if (verification.status !== 'approved') return res.status(401).json({ success: false, error: 'Неверный или просроченный код.' });
+    } catch (error) {
+        console.error('Spher SMS verification failed:', error.message);
+        return res.status(502).json({ success: false, error: 'Не удалось проверить код. Попробуй ещё раз.' });
+    }
+
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        let [accounts] = await connection.query(
+            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
+            [phone]
+        );
+        if (!accounts.length) {
+            const [inserted] = await connection.query(
+                'INSERT INTO spher_accounts (phone, display_name, stars_balance) VALUES (?, ?, 1500)',
+                [phone, displayName]
+            );
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, inserted.insertId]);
+            await connection.query(
+                'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, meta) VALUES (?, ?, ?, ?, ?)',
+                [inserted.insertId, 1500, 1500, 'signup_bonus', JSON.stringify({ note: 'Стартовый баланс' })]
+            );
+            [accounts] = await connection.query(
+                'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE user_id = ? LIMIT 1',
+                [inserted.insertId]
+            );
+        } else if (displayName && !accounts[0].display_name) {
+            await connection.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, accounts[0].user_id]);
+        }
+        const account = accounts[0];
+        if (!account.spher_number) {
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?',
+                [allocated.insertId, account.user_id]);
+            account.spher_number = allocated.insertId;
+        }
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        await connection.query(
+            'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 90 DAY))',
+            [account.user_id, hashSecret(sessionToken)]
+        );
+        await connection.commit();
+        return res.json({
+            success: true,
+            user_id: String(account.spher_number),
+            internal_user_id: String(account.user_id),
+            spher_number: '+' + String(account.admin_number || account.spher_number),
+            stars_balance: Number(account.stars_balance),
+            premium_until: account.premium_until,
+            display_name: account.display_name || displayName,
+            session_token: sessionToken
+        });
+    } catch (error) {
+        if (connection) await connection.rollback();
+        console.error('Spher phone account creation failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Не удалось создать аккаунт Spher. Попробуй позже.' });
+    } finally {
+        if (connection) connection.release();
+    }
 });
 
 app.post('/api/auth/redeem', async (req, res) => {
