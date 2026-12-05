@@ -191,7 +191,7 @@ public class SpherChatsActivity extends BaseFragment {
         bottom.setBackgroundColor(color(Theme.key_windowBackgroundWhite, Color.WHITE));
         bottom.setPadding(0, AndroidUtilities.dp(5), 0, AndroidUtilities.dp(5));
         bottom.addView(navItem(context, "Чаты", true, () -> {}), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
-        bottom.addView(navItem(context, "Контакты", false, () -> Toast.makeText(context, "Контакты Spher подключим следующим этапом", Toast.LENGTH_SHORT).show()), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
+        bottom.addView(navItem(context, "Контакты", false, () -> presentFragment(new SpherContactsActivity(sessionToken), true)), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
         bottom.addView(navItem(context, "Настройки", false, () -> presentFragment(new ThemeActivity(0), true)), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
         content.addView(bottom);
 
