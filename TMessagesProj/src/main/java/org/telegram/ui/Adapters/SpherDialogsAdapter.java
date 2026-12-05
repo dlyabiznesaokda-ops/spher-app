@@ -125,37 +125,7 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
     }
 
     private static int parseUnixSeconds(String value) {
-        if (value == null || value.trim().isEmpty()) {
-            return 0;
-        }
-
-        String normalized = value.trim().replace(' ', 'T');
-        // SimpleDateFormat's RFC-822 zone pattern expects +0000, while
-        // ISO-8601 commonly supplies +00:00 or Z.
-        if (normalized.endsWith("Z") || normalized.endsWith("z")) {
-            normalized = normalized.substring(0, normalized.length() - 1) + "+0000";
-        } else if (normalized.matches(".*[+-]\\d{2}:\\d{2}$")) {
-            normalized = normalized.substring(0, normalized.length() - 3)
-                    + normalized.substring(normalized.length() - 2);
-        }
-
-        String[] patterns = {
-                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
-                "yyyy-MM-dd'T'HH:mm:ss.SZ",
-                "yyyy-MM-dd'T'HH:mm:ssZ",
-                "yyyy-MM-dd'T'HH:mm:ss.SSS",
-                "yyyy-MM-dd'T'HH:mm:ss"
-        };
-        for (String pattern : patterns) {
-            SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.US);
-            format.setLenient(false);
-            format.setTimeZone(TimeZone.getTimeZone("UTC"));
-            ParsePosition position = new ParsePosition(0);
-            Date date = format.parse(normalized, position);
-            if (date != null && position.getIndex() == normalized.length()) {
-                return (int) (date.getTime() / 1000L);
-            }
-        }
-        return 0;
+        long timestamp = SpherDialogRepository.parseTimestampMillis(value);
+        return timestamp == Long.MIN_VALUE ? 0 : (int) (timestamp / 1000L);
     }
 }
