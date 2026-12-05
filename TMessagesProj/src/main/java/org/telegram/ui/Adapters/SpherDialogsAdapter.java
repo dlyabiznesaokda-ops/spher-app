@@ -36,6 +36,8 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
     private final int currentAccount;
     private final Listener listener;
     private final ArrayList<SpherDialogRepository.DialogItem> items = new ArrayList<>();
+    private final ArrayList<SpherDialogRepository.DialogItem> allItems = new ArrayList<>();
+    private String filter = "";
 
     public SpherDialogsAdapter(DialogsActivity parentFragment, Context context,
                                int currentAccount, Listener listener) {
@@ -46,9 +48,26 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
     }
 
     public void setItems(List<SpherDialogRepository.DialogItem> dialogs) {
-        items.clear();
+        allItems.clear();
         if (dialogs != null) {
-            items.addAll(dialogs);
+            allItems.addAll(dialogs);
+        }
+        applyFilter();
+    }
+
+    public void setFilter(String value) {
+        filter = value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
+        applyFilter();
+    }
+
+    private void applyFilter() {
+        items.clear();
+        for (SpherDialogRepository.DialogItem item : allItems) {
+            String title = item.title == null ? "" : item.title.toLowerCase(java.util.Locale.ROOT);
+            String preview = item.lastMessage == null ? "" : item.lastMessage.toLowerCase(java.util.Locale.ROOT);
+            if (filter.isEmpty() || title.contains(filter) || preview.contains(filter)) {
+                items.add(item);
+            }
         }
         notifyDataSetChanged();
     }
