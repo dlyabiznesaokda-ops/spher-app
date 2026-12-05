@@ -1,9 +1,13 @@
 name: Spher backend syntax check
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - feature/spher-phone-sms-auth
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - feature/spher-phone-sms-auth
 jobs:
   node-syntax:
     runs-on: ubuntu-latest
@@ -13,4 +17,6 @@ jobs:
         with:
           node-version: '20'
       - name: Check backend JavaScript syntax
-        run: node --check server.js
+        run: |
+          node --check server.js
+          node --check spher-chat-api.js

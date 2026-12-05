@@ -65,6 +65,10 @@ async function initDb() {
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) AUTO_INCREMENT = 888000001;
         `);
+        // Phone-based Spher accounts: legacy Telegram accounts remain valid.
+        await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL');
+        const [phoneColumn] = await pool.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spher_accounts' AND COLUMN_NAME = 'phone_number'");
+        if (!phoneColumn.length) await pool.query('ALTER TABLE spher_accounts ADD COLUMN phone_number VARCHAR(20) NULL UNIQUE');
         const [accountColumns] = await pool.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'spher_accounts'");
         const existingColumns = new Set(accountColumns.map(column => column.COLUMN_NAME));
         if (!existingColumns.has('spher_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN spher_number BIGINT NULL UNIQUE');
@@ -216,6 +220,115 @@ app.get('/api/health', (req, res) => {
     });
 });
 
+// Phone authentication uses Twilio Verify. Credentials are configured only in Render.
+function getTwilioConfig() {
+    const accountSid = process.env.TWILIO_ACCOUNT_SID;
+    const authToken = process.env.TWILIO_AUTH_TOKEN;
+    const verifySid = process.env.TWILIO_VERIFY_SERVICE_SID;
+    if (!accountSid || !authToken || !verifySid) return null;
+    return { accountSid, authToken, verifySid };
+}
+
+async function twilioVerifyRequest(path, fields) {
+    const config = getTwilioConfig();
+    if (!config) throw new Error('SMS_PROVIDER_NOT_CONFIGURED');
+    const response = await fetch(
+        'https://verify.twilio.com/v2/Services/' + config.verifySid + path,
+        {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Basic ' + Buffer.from(config.accountSid + ':' + config.authToken).toString('base64'),
+                'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: new URLSearchParams(fields).toString()
+        }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const error = new Error(data.message || 'SMS provider request failed');
+        error.providerStatus = response.status;
+        throw error;
+    }
+    return data;
+}
+
+app.post('/api/auth/phone/request', async (req, res) => {
+    const phone = String(req.body?.phone || '').trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+        return res.status(400).json({ success: false, error: 'Укажи номер в международном формате, например +77001234567' });
+    }
+    if (!getTwilioConfig()) {
+        return res.status(503).json({ success: false, error: 'SMS-вход пока не настроен на сервере. Нужны настройки SMS-провайдера.' });
+    }
+    try {
+        const result = await twilioVerifyRequest('/Verifications', { To: phone, Channel: 'sms' });
+        return res.json({ success: true, status: result.status || 'pending', phone });
+    } catch (error) {
+        console.error('Spher SMS request failed:', error.message);
+        return res.status(502).json({ success: false, error: 'Не удалось отправить SMS. Проверь номер и попробуй позже.' });
+    }
+});
+
+app.post('/api/auth/phone/verify', async (req, res) => {
+    const phone = String(req.body?.phone || '').trim();
+    const code = String(req.body?.code || '').trim();
+    if (!/^\+[1-9]\d{7,14}$/.test(phone) || !/^\d{4,10}$/.test(code)) {
+        return res.status(400).json({ success: false, error: 'Проверь номер телефона и код подтверждения.' });
+    }
+    if (!getTwilioConfig()) {
+        return res.status(503).json({ success: false, error: 'SMS-вход пока не настроен на сервере.' });
+    }
+
+    let verification;
+    try {
+        verification = await twilioVerifyRequest('/VerificationCheck', { To: phone, Code: code });
+    } catch (error) {
+        console.error('Spher SMS verification failed:', error.message);
+        return res.status(502).json({ success: false, error: 'Не удалось проверить код. Попробуй ещё раз.' });
+    }
+    if (verification.status !== 'approved') {
+        return res.status(401).json({ success: false, error: 'Неверный или просроченный код.' });
+    }
+
+    let connection;
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        await connection.query('INSERT IGNORE INTO spher_accounts (phone_number) VALUES (?)', [phone]);
+        const [accounts] = await connection.query(
+            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until FROM spher_accounts WHERE phone_number = ? LIMIT 1 FOR UPDATE',
+            [phone]
+        );
+        if (!accounts.length) throw new Error('Could not create phone account');
+        if (!accounts[0].spher_number) {
+            const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
+            await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, accounts[0].user_id]);
+            accounts[0].spher_number = allocated.insertId;
+        }
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        await connection.query(
+            'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))',
+            [accounts[0].user_id, hashSecret(sessionToken)]
+        );
+        await connection.commit();
+        return res.json({
+            success: true,
+            user_id: String(accounts[0].user_id),
+            internal_user_id: String(accounts[0].user_id),
+            spher_number: '+' + String(accounts[0].admin_number || accounts[0].spher_number),
+            stars_balance: Number(accounts[0].stars_balance),
+            premium_until: accounts[0].premium_until,
+            session_token: sessionToken
+        });
+    } catch (error) {
+        if (connection) await connection.rollback();
+        console.error('Spher phone account creation failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Не удалось создать аккаунт Spher. Попробуй позже.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
 app.post('/api/auth/redeem', async (req, res) => {
     const code = String(req.body?.code || '').trim();
     if (!/^\d{6}$/.test(code)) return res.status(400).json({ error: 'Введи шестизначный код из @SpherAuthBot' });
@@ -268,7 +381,7 @@ app.post('/api/auth/redeem', async (req, res) => {
 
         res.json({
             success: true,
-            user_id: String(accounts[0].spher_number),
+            user_id: String(accounts[0].user_id),
             internal_user_id: String(accounts[0].user_id),
             spher_number: spherNumber,
             stars_balance: Number(accounts[0].stars_balance),
@@ -294,7 +407,7 @@ app.get('/api/auth/me', async (req, res) => {
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
-        res.json({ success: true, user_id: String(rows[0].spher_number), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+        res.json({ success: true, user_id: String(rows[0].user_id), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
     } catch (error) {
         console.error('Spher auth session error:', error);
         res.status(500).json({ error: 'Ошибка базы данных' });
