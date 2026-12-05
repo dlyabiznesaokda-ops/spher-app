@@ -303,7 +303,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                  LIMIT 100`,
                 [chatId]
             );
-            res.json({ success: true, my_role: membership.role, items });
+            res.json({ success: true, my_role: membership.role, my_user_id: String(user.user_id), items });
         } catch (error) {
             console.error('Spher chat members list error:', error);
             res.status(500).json({ error: 'Не удалось загрузить участников' });
