@@ -67,12 +67,15 @@ public final class SpherDialogRepository {
                     }
                 }
 
-                // API timestamps are ISO-8601 strings, so reverse lexical
-                // ordering keeps the newest conversations at the top.
+                // Compare instants, not timestamp strings: ISO-8601 values with
+                // different UTC offsets are not necessarily lexically ordered.
                 Collections.sort(result, new Comparator<DialogItem>() {
                     @Override
                     public int compare(DialogItem left, DialogItem right) {
-                        return right.lastMessageAt.compareTo(left.lastMessageAt);
+                        return Long.compare(
+                                parseTimestampMillis(right.lastMessageAt),
+                                parseTimestampMillis(left.lastMessageAt)
+                        );
                     }
                 });
                 callback.onSuccess(Collections.unmodifiableList(result));
@@ -83,6 +86,47 @@ public final class SpherDialogRepository {
                 callback.onError(error == null ? "Не удалось загрузить чаты Spher" : error);
             }
         });
+    }
+
+    /**
+     * Parses an ISO-8601 timestamp into an epoch instant. Supports UTC Z,
+     * explicit offsets, optional fractional seconds, and SQL-style spaces.
+     * Invalid or missing timestamps sort as the oldest possible instant.
+     */
+    public static long parseTimestampMillis(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return Long.MIN_VALUE;
+        }
+
+        String normalized = value.trim().replace(' ', 'T');
+        if (normalized.endsWith("Z") || normalized.endsWith("z")) {
+            normalized = normalized.substring(0, normalized.length() - 1) + "+0000";
+        } else if (normalized.matches(".*[+-]\\\\d{2}:\\\\d{2}$")) {
+            normalized = normalized.substring(0, normalized.length() - 3)
+                    + normalized.substring(normalized.length() - 2);
+        }
+
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SSZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SZ",
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS",
+                "yyyy-MM-dd'T'HH:mm:ss.SS",
+                "yyyy-MM-dd'T'HH:mm:ss.S"
+        };
+        for (String pattern : patterns) {
+            java.text.SimpleDateFormat format =
+                    new java.text.SimpleDateFormat(pattern, java.util.Locale.US);
+            format.setLenient(false);
+            format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            java.text.ParsePosition position = new java.text.ParsePosition(0);
+            java.util.Date date = format.parse(normalized, position);
+            if (date != null && position.getIndex() == normalized.length()) {
+                return date.getTime();
+            }
+        }
+        return Long.MIN_VALUE;
     }
 
     private static String safe(String value) {
