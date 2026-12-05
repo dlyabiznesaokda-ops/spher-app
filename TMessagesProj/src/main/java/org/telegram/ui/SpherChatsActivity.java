@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.inputmethod.EditorInfo;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -51,6 +52,7 @@ public class SpherChatsActivity extends BaseFragment {
     private final String chatTitle;
     private LinearLayout content;
     private LinearLayout items;
+    private ScrollView messageScroll;
     private EditText messageInput;
     private EditText searchInput;
     private RecyclerListView dialogsList;
@@ -252,13 +254,13 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void buildConversation(Context context) {
-        ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
+        messageScroll = new ScrollView(context);
+        messageScroll.setFillViewport(true);
         items = new LinearLayout(context);
         items.setOrientation(LinearLayout.VERTICAL);
         items.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-        scroll.addView(items);
-        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        messageScroll.addView(items);
+        content.addView(messageScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout composer = new LinearLayout(context);
         composer.setOrientation(LinearLayout.HORIZONTAL);
@@ -269,6 +271,7 @@ public class SpherChatsActivity extends BaseFragment {
         messageInput.setTextSize(15);
         messageInput.setMinLines(1);
         messageInput.setMaxLines(4);
+        messageInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
         messageInput.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
         messageInput.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 22));
         composer.addView(messageInput, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -280,6 +283,13 @@ public class SpherChatsActivity extends BaseFragment {
         composer.addView(send, sendLp);
         content.addView(composer);
         send.setOnClickListener(v -> sendCurrentMessage(context));
+        messageInput.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
+                sendCurrentMessage(context);
+                return true;
+            }
+            return false;
+        });
         SpherApi.getAuthSession(sessionToken, new SpherApi.AuthCallback() {
             @Override public void onSuccess(org.telegram.messenger.SpherAuthData data) {
                 currentAccountId = data == null || data.accountId == null ? "" : data.accountId;
@@ -342,6 +352,9 @@ public class SpherChatsActivity extends BaseFragment {
                     lp.gravity = outgoing ? Gravity.RIGHT : Gravity.LEFT;
                     lp.bottomMargin = AndroidUtilities.dp(7);
                     items.addView(bubbleContent, lp);
+                }
+                if (messageScroll != null) {
+                    messageScroll.post(() -> messageScroll.fullScroll(View.FOCUS_DOWN));
                 }
                 if (!messages.isEmpty()) {
                     String lastReadId = messages.get(messages.size() - 1).id;
