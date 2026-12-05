@@ -36,6 +36,17 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         )
     `);
 
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_reads (
+            chat_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            last_read_message_id BIGINT NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (chat_id, user_id),
+            INDEX idx_spher_chat_reads_user (user_id)
+        )
+    `);
+
     async function authenticatedUser(req, res) {
         const header = String(req.get('authorization') || '');
         const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -72,8 +83,16 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (!user) return;
             const [items] = await pool.query(
                 `SELECT c.id, c.chat_type, c.title, c.created_at,
+                        (SELECT m.id FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_id,
+                        (SELECT m.sender_id FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_sender_id,
                         (SELECT m.body FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
                         (SELECT m.created_at FROM spher_messages m WHERE m.chat_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+                        (SELECT COUNT(*) FROM spher_messages unread
+                         WHERE unread.chat_id = c.id
+                           AND unread.sender_id <> ?
+                           AND unread.id > COALESCE((SELECT r.last_read_message_id FROM spher_chat_reads r
+                                                     WHERE r.chat_id = c.id AND r.user_id = ? LIMIT 1), 0)
+                        ) AS unread_count,
                         (SELECT COALESCE(a.admin_number, a.spher_number) FROM spher_chat_members other
                          JOIN spher_accounts a ON a.user_id = other.user_id
                          WHERE other.chat_id = c.id AND other.user_id <> ? LIMIT 1) AS peer_spher_number
@@ -81,7 +100,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                  JOIN spher_chat_members mine ON mine.chat_id = c.id AND mine.user_id = ?
                  ORDER BY COALESCE(last_message_at, c.created_at) DESC
                  LIMIT 200`,
-                [user.user_id, user.user_id]
+                [user.user_id, user.user_id, user.user_id, user.user_id]
             );
             res.json({ success: true, items });
         } catch (error) {
@@ -133,6 +152,38 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             res.status(500).json({ error: 'Не удалось создать диалог' });
         } finally {
             conn.release();
+        }
+    });
+
+    app.post('/api/chats/:chatId/read', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId);
+            const messageId = String(req.body?.last_read_message_id || '');
+            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(messageId)) {
+                return res.status(400).json({ error: 'Некорректный ID чата или сообщения' });
+            }
+            if (!await requireMembership(chatId, user.user_id)) {
+                return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            }
+            const [messages] = await pool.query(
+                'SELECT id FROM spher_messages WHERE id = ? AND chat_id = ? LIMIT 1',
+                [messageId, chatId]
+            );
+            if (!messages.length) return res.status(404).json({ error: 'Сообщение не найдено в этом чате' });
+            await pool.query(
+                `INSERT INTO spher_chat_reads (chat_id, user_id, last_read_message_id)
+                 VALUES (?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    last_read_message_id = GREATEST(last_read_message_id, VALUES(last_read_message_id)),
+                    updated_at = CURRENT_TIMESTAMP`,
+                [chatId, user.user_id, messageId]
+            );
+            res.json({ success: true, chat_id: chatId, last_read_message_id: messageId });
+        } catch (error) {
+            console.error('Spher chat read receipt error:', error);
+            res.status(500).json({ error: 'Не удалось обновить статус прочтения' });
         }
     });
 
