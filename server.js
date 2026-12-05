@@ -187,6 +187,13 @@ async function ensureSpherAccountForTelegram(telegramUserId, phone) {
     if (existingPhone.length && String(existingPhone[0].telegram_user_id || '') !== String(telegramUserId)) {
         throw new Error('PHONE_ALREADY_LINKED');
     }
+    const [existingTelegram] = await pool.query(
+        'SELECT user_id, phone FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
+        [String(telegramUserId)]
+    );
+    if (existingTelegram.length && existingTelegram[0].phone && existingTelegram[0].phone !== phone) {
+        throw new Error('TELEGRAM_ALREADY_LINKED');
+    }
     await pool.query(
         'INSERT IGNORE INTO spher_accounts (telegram_user_id, phone) VALUES (?, ?)',
         [String(telegramUserId), phone]
@@ -277,8 +284,8 @@ async function handleSpherBotUpdate(update) {
                 'Теперь коды входа в приложение будут приходить сюда, в этот чат.'
             );
         } catch (error) {
-            const text = error.message === 'PHONE_ALREADY_LINKED'
-                ? '⚠️ Этот номер уже привязан к другому аккаунту Spher.'
+            const text = ['PHONE_ALREADY_LINKED', 'TELEGRAM_ALREADY_LINKED'].includes(error.message)
+                ? '⚠️ Этот номер или Telegram-аккаунт уже привязан к другому профилю Spher.'
                 : 'Не удалось привязать номер. Попробуй позже.';
             await sendSpherBotMenu(message.chat.id, text);
             console.error('Spher contact linking failed:', error.message);
