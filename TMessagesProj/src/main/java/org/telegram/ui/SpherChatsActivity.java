@@ -78,6 +78,16 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     @Override
+    public void onFragmentDestroy() {
+        // Invalidate callbacks before the fragment's views are released.
+        messagesLoadGeneration++;
+        dialogsLoadGeneration++;
+        loading = false;
+        sendingMessage = false;
+        super.onFragmentDestroy();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         if (chatId == null) {
