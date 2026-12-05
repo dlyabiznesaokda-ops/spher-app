@@ -101,7 +101,7 @@ public final class SpherDialogRepository {
         String normalized = value.trim().replace(' ', 'T');
         if (normalized.endsWith("Z") || normalized.endsWith("z")) {
             normalized = normalized.substring(0, normalized.length() - 1) + "+0000";
-        } else if (normalized.matches(".*[+-]\\\\d{2}:\\\\d{2}$")) {
+        } else if (normalized.matches(".*[+-]\\d{2}:\\d{2}$")) {
             normalized = normalized.substring(0, normalized.length() - 3)
                     + normalized.substring(normalized.length() - 2);
         }
