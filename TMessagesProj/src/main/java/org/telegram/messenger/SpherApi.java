@@ -337,7 +337,9 @@ public class SpherApi {
                     JSONObject item = array.getJSONObject(i);
                     chats.add(new SpherChat(item.optString("id"), item.optString("chat_type"),
                             item.optString("title", ""), item.optString("peer_spher_number", ""),
-                            item.optString("last_message", ""), item.optString("last_message_at", "")));
+                            item.optString("last_message", ""), item.optString("last_message_at", ""),
+                            item.optString("last_message_id", ""), item.optString("last_message_sender_id", ""),
+                            item.optInt("unread_count", 0)));
                 }
                 mainHandler.post(() -> callback.onSuccess(chats));
             } catch (Exception e) { mainHandler.post(() -> callback.onError(e.getMessage())); }
@@ -353,6 +355,20 @@ public class SpherApi {
                 String id = result.optString("chat_id", "");
                 mainHandler.post(() -> callback.onSuccess(id));
             } catch (Exception e) { mainHandler.post(() -> callback.onError(e.getMessage())); }
+        });
+    }
+
+    public static void markChatRead(String token, String chatId, String lastReadMessageId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("last_read_message_id", lastReadMessageId);
+                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/read", "POST", token, payload);
+                String value = result.optString("last_read_message_id", lastReadMessageId);
+                mainHandler.post(() -> callback.onSuccess(value));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось отметить чат прочитанным" : e.getMessage()));
+            }
         });
     }
 
