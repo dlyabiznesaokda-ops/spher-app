@@ -1285,7 +1285,7 @@ app.get('/api/nft-drops', async (req, res) => {
 
 app.post('/api/nft-drops/:id/claim', async (req, res) => {
     const dropId = String(req.params.id || '');
-    if (!/^\\d+$/.test(dropId)) return res.status(400).json({ error: 'Некорректный ID дропа.' });
+    if (!/^\d+$/.test(dropId)) return res.status(400).json({ error: 'Некорректный ID дропа.' });
     let account;
     try {
         account = await authAccountFromRequest(req, res);
