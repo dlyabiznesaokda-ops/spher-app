@@ -530,6 +530,82 @@ public class SpherApi {
         });
     }
 
+    public interface AttachmentCallback {
+        void onSuccess(String messageId, String attachmentId, String fileName, String mimeType);
+        void onError(String error);
+    }
+
+    public interface AttachmentDownloadCallback {
+        void onSuccess(byte[] data, String mimeType, String fileName);
+        void onError(String error);
+    }
+
+    public static void uploadAttachment(String token, String chatId, String fileName, String mimeType,
+                                        byte[] data, AttachmentCallback callback) {
+        executor.execute(() -> {
+            try {
+                if (data == null || data.length == 0 || data.length > 4 * 1024 * 1024) {
+                    throw new Exception("Максимальный размер файла — 4 МБ");
+                }
+                JSONObject payload = new JSONObject();
+                payload.put("file_name", fileName == null ? "attachment" : fileName);
+                payload.put("mime_type", mimeType == null ? "" : mimeType);
+                payload.put("data_base64", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+                JSONObject result = authenticatedRequest("/api/chats/" + encodePathSegment(chatId) + "/attachments", "POST", token, payload);
+                JSONObject message = result.optJSONObject("message");
+                JSONObject attachment = message == null ? null : message.optJSONObject("attachment");
+                String messageId = message == null ? "" : message.optString("id", "");
+                String attachmentId = attachment == null ? "" : attachment.optString("id", "");
+                String actualName = attachment == null ? (fileName == null ? "attachment" : fileName) : attachment.optString("file_name", fileName);
+                String actualMime = attachment == null ? (mimeType == null ? "" : mimeType) : attachment.optString("mime_type", mimeType);
+                if (messageId.isEmpty() || attachmentId.isEmpty()) throw new Exception("Spher API вернул неполные данные файла");
+                mainHandler.post(() -> callback.onSuccess(messageId, attachmentId, actualName, actualMime));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось отправить файл" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void downloadAttachment(String token, String chatId, String attachmentId,
+                                          AttachmentDownloadCallback callback) {
+        executor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                String path = "/api/chats/" + encodePathSegment(chatId) + "/attachments/" + encodePathSegment(attachmentId);
+                connection = (HttpURLConnection) new URL(BASE_URL + path).openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestProperty("Authorization", "Bearer " + token);
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) throw new Exception("Не удалось скачать файл (HTTP " + status + ")");
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                try (InputStream input = connection.getInputStream()) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (output.size() + count > 4 * 1024 * 1024) throw new Exception("Файл превышает лимит 4 МБ");
+                        output.write(buffer, 0, count);
+                    }
+                }
+                String mime = connection.getContentType();
+                String disposition = connection.getHeaderField("Content-Disposition");
+                String name = "attachment";
+                if (disposition != null && disposition.contains("filename*=")) {
+                    String encoded = disposition.substring(disposition.indexOf("filename*=") + 10).replace("UTF-8''", "");
+                    try { name = java.net.URLDecoder.decode(encoded, "UTF-8"); } catch (Exception ignored) {}
+                }
+                byte[] bytes = output.toByteArray();
+                String finalName = name;
+                mainHandler.post(() -> callback.onSuccess(bytes, mime, finalName));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось скачать файл" : e.getMessage()));
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
     public static void sendMessage(String token, String chatId, String text, ActionCallback callback) {
         executor.execute(() -> {
             try {
