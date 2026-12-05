@@ -438,7 +438,7 @@ public class SpherApi {
     public static void setChatMemberRole(String token, String chatId, String memberId, String role, ActionCallback callback) {
         JSONObject payload = new JSONObject();
         try { payload.put("role", role); } catch (Exception ignored) {}
-        executeChatMemberAction("/api/chats/" + encodePathSegment(chatId) + "/members/" + encodePathSegment(memberId) + "/role", "PATCH", token, payload, "Не удалось изменить роль", callback);
+        executeChatMemberAction("/api/chats/" + encodePathSegment(chatId) + "/members/" + encodePathSegment(memberId) + "/role", "POST", token, payload, "Не удалось изменить роль", callback);
     }
 
     public static void removeChatMember(String token, String chatId, String memberId, ActionCallback callback) {
