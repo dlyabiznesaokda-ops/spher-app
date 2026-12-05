@@ -338,6 +338,53 @@ public class SpherApi {
         }
     }
 
+    public interface ContactsCallback { void onSuccess(java.util.List<SpherContact> contacts); void onError(String error); }
+
+    public static void getContacts(String token, ContactsCallback callback) {
+        executor.execute(() -> {
+            try {
+                org.json.JSONArray array = authenticatedRequest("/api/contacts", "GET", token, null).optJSONArray("items");
+                java.util.ArrayList<SpherContact> contacts = new java.util.ArrayList<>();
+                if (array != null) for (int i = 0; i < array.length(); i++) {
+                    JSONObject item = array.getJSONObject(i);
+                    contacts.add(new SpherContact(item.optString("user_id"),
+                            item.optString("spher_number"), item.optString("username", "")));
+                }
+                mainHandler.post(() -> callback.onSuccess(contacts));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось загрузить контакты" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void addContact(String token, String number, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("spher_number", number == null ? "" : number.trim());
+                JSONObject result = authenticatedRequest("/api/contacts", "POST", token, payload);
+                JSONObject contact = result.optJSONObject("contact");
+                String value = contact == null ? "" : contact.optString("spher_number", "");
+                mainHandler.post(() -> callback.onSuccess(value));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось добавить контакт" : e.getMessage()));
+            }
+        });
+    }
+
+    public static void deleteContact(String token, String contactUserId, ActionCallback callback) {
+        executor.execute(() -> {
+            executor.execute(() -> {
+                try {
+                    authenticatedRequest("/api/contacts/" + encodePathSegment(contactUserId), "DELETE", token, null);
+                    mainHandler.post(() -> callback.onSuccess(contactUserId));
+                } catch (Exception e) {
+                    mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось удалить контакт" : e.getMessage()));
+                }
+            });
+        });
+    }
+
     public static void getChats(String token, ChatsCallback callback) {
         executor.execute(() -> {
             try {
