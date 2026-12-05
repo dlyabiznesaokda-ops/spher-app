@@ -283,6 +283,88 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     app.post('/api/chats/group', (req, res) => createMultiUserChat(req, res, 'group'));
     app.post('/api/chats/channel', (req, res) => createMultiUserChat(req, res, 'channel'));
 
+    // Contacts are private to each Spher account; only public Spher numbers are exposed.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_contacts (
+            owner_user_id BIGINT NOT NULL,
+            contact_user_id BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (owner_user_id, contact_user_id),
+            INDEX idx_spher_contacts_contact (contact_user_id)
+        )
+    `);
+
+    app.get('/api/contacts', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [items] = await pool.query(
+                `SELECT a.user_id, CONCAT('+', COALESCE(a.admin_number, a.spher_number)) AS spher_number,
+                        a.telegram_username AS username, c.created_at
+                 FROM spher_contacts c
+                 JOIN spher_accounts a ON a.user_id = c.contact_user_id
+                 WHERE c.owner_user_id = ?
+                 ORDER BY c.created_at DESC
+                 LIMIT 500`,
+                [user.user_id]
+            );
+            res.json({ success: true, items });
+        } catch (error) {
+            console.error('Spher contacts list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить контакты' });
+        }
+    });
+
+    app.post('/api/contacts', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const number = String(req.body?.spher_number || '').replace(/^\\+/, '').trim();
+            if (!/^\\d{9,15}$/.test(number)) {
+                return res.status(400).json({ error: 'Укажи корректный номер Spher' });
+            }
+            const [accounts] = await pool.query(
+                'SELECT user_id, COALESCE(admin_number, spher_number) AS display_number FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+                [number, number]
+            );
+            if (!accounts.length) return res.status(404).json({ error: 'Пользователь Spher не найден' });
+            const contactId = Number(accounts[0].user_id);
+            if (contactId === Number(user.user_id)) {
+                return res.status(400).json({ error: 'Нельзя добавить себя в контакты' });
+            }
+            await pool.query(
+                'INSERT IGNORE INTO spher_contacts (owner_user_id, contact_user_id) VALUES (?, ?)',
+                [user.user_id, contactId]
+            );
+            res.status(200).json({
+                success: true,
+                contact: { spher_number: '+' + String(accounts[0].display_number) }
+            });
+        } catch (error) {
+            console.error('Spher contact add error:', error);
+            res.status(500).json({ error: 'Не удалось добавить контакт' });
+        }
+    });
+
+    app.delete('/api/contacts/:contactUserId', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const contactId = String(req.params.contactUserId || '');
+            if (!/^\\d+$/.test(contactId)) {
+                return res.status(400).json({ error: 'Некорректный ID контакта' });
+            }
+            await pool.query(
+                'DELETE FROM spher_contacts WHERE owner_user_id = ? AND contact_user_id = ?',
+                [user.user_id, contactId]
+            );
+            res.json({ success: true });
+        } catch (error) {
+            console.error('Spher contact delete error:', error);
+            res.status(500).json({ error: 'Не удалось удалить контакт' });
+        }
+    });
+
     app.get('/api/users/search', async (req, res) => {
         try {
             const user = await authenticatedUser(req, res);
