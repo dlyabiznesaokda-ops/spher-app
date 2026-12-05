@@ -198,7 +198,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         }
     });
 
-    const allowedAttachmentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+    const allowedAttachmentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'audio/mp4']);
 
     app.post('/api/chats/:chatId/attachments', async (req, res) => {
         let conn = null;
@@ -212,7 +212,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const mimeType = String(req.body?.mime_type || '').toLowerCase();
             const fileName = String(req.body?.file_name || 'attachment').replaceAll('/', '_').replaceAll(String.fromCharCode(92), '_').replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 160);
             const encoded = String(req.body?.data_base64 || '');
-            if (!allowedAttachmentTypes.has(mimeType)) return res.status(415).json({ error: 'Разрешены только JPG, PNG, WEBP и PDF' });
+            if (!allowedAttachmentTypes.has(mimeType)) return res.status(415).json({ error: 'Разрешены JPG, PNG, WEBP, PDF и голосовые сообщения M4A' });
             if (!encoded || encoded.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
                 return res.status(413).json({ error: 'Файл слишком большой или имеет неверный формат' });
             }
@@ -224,16 +224,18 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (mimeType === 'image/png' && fileData.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return res.status(400).json({ error: 'Файл не соответствует типу PNG' });
             if (mimeType === 'image/webp' && (fileData.subarray(0, 4).toString() !== 'RIFF' || fileData.subarray(8, 12).toString() !== 'WEBP')) return res.status(400).json({ error: 'Файл не соответствует типу WEBP' });
             if (mimeType === 'application/pdf' && fileData.subarray(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: 'Файл не соответствует типу PDF' });
+            if (mimeType === 'audio/mp4' && (fileData.length < 12 || fileData.subarray(4, 8).toString() !== 'ftyp')) return res.status(400).json({ error: 'Файл не соответствует аудиоформату M4A' });
 
             await conn.beginTransaction();
             const [attachment] = await conn.query(
                 'INSERT INTO spher_attachments (chat_id, uploader_id, file_name, mime_type, file_size, file_data) VALUES (?, ?, ?, ?, ?, ?)',
                 [chatId, user.user_id, fileName || 'attachment', mimeType, fileData.length, fileData]
             );
-            const label = mimeType.startsWith('image/') ? '[Фото]' : '[Документ]';
+            const messageType = mimeType.startsWith('image/') ? 'photo' : mimeType.startsWith('audio/') ? 'voice' : 'document';
+            const label = messageType === 'photo' ? '[Фото]' : messageType === 'voice' ? '[Голосовое сообщение]' : '[Документ]';
             const [message] = await conn.query(
                 'INSERT INTO spher_messages (chat_id, sender_id, body, attachment_id, message_type) VALUES (?, ?, ?, ?, ?)',
-                [chatId, user.user_id, label, attachment.insertId, mimeType.startsWith('image/') ? 'photo' : 'document']
+                [chatId, user.user_id, label, attachment.insertId, messageType]
             );
             await conn.commit();
             res.status(201).json({
@@ -243,7 +245,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                     chat_id: chatId,
                     sender_id: String(user.user_id),
                     body: label,
-                    message_type: mimeType.startsWith('image/') ? 'photo' : 'document',
+                    message_type: messageType,
                     attachment: { id: String(attachment.insertId), file_name: fileName, mime_type: mimeType, file_size: fileData.length }
                 }
             });
