@@ -1234,6 +1234,110 @@ app.delete('/api/admin/nfts/:id', async (req, res) => {
         console.error(err); res.status(500).json({ error: 'Не удалось удалить NFT' });
     }
 });
+// === NFT drops: admin creation, public listing, atomic one-per-user claim ===
+app.post('/api/admin/nft-drops', async (req, res) => {
+    if (!(await isAdmin(req, 'admin'))) return res.status(403).json({ error: 'Доступ запрещён' });
+    const giftId = Number(req.body?.gift_id);
+    const quantity = Number(req.body?.quantity);
+    const title = String(req.body?.title || '').trim();
+    const description = String(req.body?.description || '').trim();
+    const startsAt = req.body?.starts_at ? new Date(req.body.starts_at) : null;
+    const endsAt = req.body?.ends_at ? new Date(req.body.ends_at) : null;
+    if (!Number.isSafeInteger(giftId) || giftId < 1 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000 || !title || title.length > 160 || description.length > 4000) {
+        return res.status(400).json({ error: 'Проверь NFT ID, название и количество (1–100000).' });
+    }
+    if ((startsAt && Number.isNaN(startsAt.getTime())) || (endsAt && Number.isNaN(endsAt.getTime())) || (startsAt && endsAt && endsAt <= startsAt)) {
+        return res.status(400).json({ error: 'Некорректные даты начала или окончания.' });
+    }
+    try {
+        const [gifts] = await pool.query('SELECT id FROM spher_nft_gifts WHERE id = ? LIMIT 1', [giftId]);
+        if (!gifts.length) return res.status(404).json({ error: 'NFT-подарок не найден.' });
+        const [result] = await pool.query(
+            'INSERT INTO spher_nft_drops (gift_id,title,description,quantity,remaining,starts_at,ends_at) VALUES (?,?,?,?,?,?,?)',
+            [giftId, title, description || null, quantity, quantity, startsAt, endsAt]
+        );
+        await pool.query('INSERT INTO spher_admin_audit (action,details) VALUES (?,?)',
+            ['nft_drop_created', JSON.stringify({ drop_id: result.insertId, gift_id: giftId, quantity })]);
+        res.status(201).json({ success: true, drop_id: String(result.insertId), remaining: quantity });
+    } catch (error) {
+        console.error('NFT drop creation failed:', error);
+        res.status(500).json({ error: 'Не удалось создать NFT-дроп.' });
+    }
+});
+
+app.get('/api/nft-drops', async (req, res) => {
+    try {
+        const [rows] = await pool.query(
+            `SELECT d.id, d.gift_id, d.title, d.description, d.quantity, d.remaining, d.starts_at, d.ends_at,
+                    g.name AS gift_name, g.image_mime, g.animation_mime
+             FROM spher_nft_drops d JOIN spher_nft_gifts g ON g.id = d.gift_id
+             WHERE d.remaining > 0 AND (d.ends_at IS NULL OR d.ends_at > NOW())
+             ORDER BY d.starts_at IS NULL, d.starts_at, d.id DESC LIMIT 100`
+        );
+        res.json({ items: rows.map(row => ({ ...row, id: String(row.id), gift_id: String(row.gift_id),
+            image_url: '/api/nft/' + row.gift_id + '/image',
+            animation_url: row.animation_mime ? '/api/nft/' + row.gift_id + '/animation' : null })) });
+    } catch (error) {
+        console.error('NFT drop listing failed:', error);
+        res.status(500).json({ error: 'Не удалось загрузить NFT-дропы.' });
+    }
+});
+
+app.post('/api/nft-drops/:id/claim', async (req, res) => {
+    const dropId = String(req.params.id || '');
+    if (!/^\\d+$/.test(dropId)) return res.status(400).json({ error: 'Некорректный ID дропа.' });
+    let account;
+    try {
+        account = await authAccountFromRequest(req, res);
+        if (!account) return;
+    } catch (error) {
+        console.error('NFT claim auth failed:', error);
+        return res.status(500).json({ error: 'Не удалось проверить вход.' });
+    }
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [drops] = await connection.query(
+            'SELECT id,gift_id,title,remaining,starts_at,ends_at FROM spher_nft_drops WHERE id = ? LIMIT 1 FOR UPDATE',
+            [dropId]
+        );
+        if (!drops.length) { await connection.rollback(); return res.status(404).json({ error: 'Дроп не найден.' }); }
+        const drop = drops[0];
+        if (drop.starts_at && new Date(drop.starts_at).getTime() > Date.now()) {
+            await connection.rollback(); return res.status(409).json({ error: 'Дроп ещё не начался.' });
+        }
+        if (drop.ends_at && new Date(drop.ends_at).getTime() <= Date.now()) {
+            await connection.rollback(); return res.status(410).json({ error: 'Дроп завершён.' });
+        }
+        if (Number(drop.remaining) < 1) {
+            await connection.rollback(); return res.status(410).json({ error: 'Все NFT уже разобрали.' });
+        }
+        const [owned] = await connection.query(
+            'SELECT id FROM spher_nft_ownership WHERE drop_id = ? AND user_id = ? LIMIT 1',
+            [dropId, account.user_id]
+        );
+        if (owned.length) {
+            await connection.rollback(); return res.status(409).json({ error: 'Ты уже получил NFT из этого дропа.' });
+        }
+        await connection.query(
+            'INSERT INTO spher_nft_ownership (gift_id,user_id,drop_id,issued_by) VALUES (?,?,?,?)',
+            [drop.gift_id, account.user_id, drop.id, 'Spher NFT Drop']
+        );
+        await connection.query('UPDATE spher_nft_drops SET remaining = remaining - 1 WHERE id = ? AND remaining > 0', [drop.id]);
+        await connection.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',
+            ['nft_drop_claimed', account.user_id, JSON.stringify({ drop_id: String(drop.id), gift_id: String(drop.gift_id) })]);
+        await connection.commit();
+        res.json({ success: true, drop_id: String(drop.id), gift_id: String(drop.gift_id), title: drop.title, remaining: Number(drop.remaining) - 1 });
+    } catch (error) {
+        await connection.rollback();
+        if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Этот NFT уже получен.' });
+        console.error('NFT claim failed:', error);
+        res.status(500).json({ error: 'Не удалось выдать NFT.' });
+    } finally {
+        connection.release();
+    }
+});
+
 app.get('/api/nft/:id/:media(image|animation)', async (req, res) => {
     try {
         const column = req.params.media === 'image' ? 'image_data, image_mime' : 'animation_data, animation_mime';
