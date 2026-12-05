@@ -56,6 +56,7 @@ public class SpherChatsActivity extends BaseFragment {
     private EditText messageInput;
     private TextView sendButton;
     private boolean sendingMessage;
+    private int messagesLoadGeneration;
     private EditText searchInput;
     private RecyclerListView dialogsList;
     private SpherDialogsAdapter dialogsAdapter;
@@ -325,28 +326,33 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void loadMessages() {
+        final int requestGeneration = ++messagesLoadGeneration;
         SpherApi.getMessages(sessionToken, chatId, new SpherApi.MessagesCallback() {
             @Override public void onSuccess(List<SpherMessage> messages) {
-                if (items == null) return;
-                items.removeAllViews();
-                if (messages.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
+                if (requestGeneration != messagesLoadGeneration) return;
+                Context activity = getParentActivity();
+                if (items == null || activity == null) return;
                 List<org.telegram.messenger.SpherMessagePresentation> presentation =
                         org.telegram.messenger.SpherMessagePresentation.from(messages, currentAccountId);
+                items.removeAllViews();
+                if (presentation.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
                 for (org.telegram.messenger.SpherMessagePresentation message : presentation) {
                     boolean outgoing = message.outgoing;
-                    LinearLayout bubbleContent = new LinearLayout(getParentActivity());
+                    LinearLayout bubbleContent = new LinearLayout(activity);
                     bubbleContent.setOrientation(LinearLayout.VERTICAL);
                     bubbleContent.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8),
                             AndroidUtilities.dp(11), AndroidUtilities.dp(6));
 
-                    TextView body = label(getParentActivity(), message.text, 16,
+                    TextView body = label(activity, message.text, 16,
                             color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
                     body.setMaxWidth(AndroidUtilities.dp(280));
                     bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
 
-                    String time = message.timestampMillis > 0\n                            ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(message.timestampMillis))\n                            : "";
+                    String time = message.timestampMillis > 0
+                            ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(message.timestampMillis))
+                            : "";
                     if (!time.isEmpty()) {
-                        TextView timeView = label(getParentActivity(), time, 11,
+                        TextView timeView = label(activity, time, 11,
                                 color(Theme.key_windowBackgroundWhiteGrayText, 0xff777777));
                         timeView.setGravity(Gravity.RIGHT);
                         LinearLayout.LayoutParams timeLp = new LinearLayout.LayoutParams(-1, -2);
@@ -364,7 +370,11 @@ public class SpherChatsActivity extends BaseFragment {
                     items.addView(bubbleContent, lp);
                 }
                 if (messageScroll != null) {
-                    messageScroll.post(() -> messageScroll.fullScroll(View.FOCUS_DOWN));
+                    messageScroll.post(() -> {
+                        if (requestGeneration == messagesLoadGeneration && messageScroll != null) {
+                            messageScroll.fullScroll(View.FOCUS_DOWN);
+                        }
+                    });
                 }
                 if (!presentation.isEmpty()) {
                     String lastReadId = presentation.get(presentation.size() - 1).id;
@@ -377,7 +387,11 @@ public class SpherChatsActivity extends BaseFragment {
                 }
             }
             @Override public void onError(String error) {
-                if (items != null) { items.removeAllViews(); addInfo(error == null ? "Не удалось загрузить сообщения" : error); }
+                if (requestGeneration != messagesLoadGeneration) return;
+                if (items != null && getParentActivity() != null) {
+                    items.removeAllViews();
+                    addInfo(error == null ? "Не удалось загрузить сообщения" : error);
+                }
             }
         });
     }
