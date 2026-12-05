@@ -24,7 +24,7 @@ import java.util.List;
 public class SpherChatMembersActivity extends BaseFragment {
     private final String token;
     private final String chatId;
-    private final int generationSeed = 1;
+    private String myUserId = "";
     private LinearLayout rows;
     private EditText numberInput;
     private TextView addButton;
@@ -101,9 +101,13 @@ public class SpherChatMembersActivity extends BaseFragment {
     private void loadMembers(Context context) {
         final int request = ++generation;
         SpherApi.getChatMembers(token, chatId, new SpherApi.ChatMembersCallback() {
-            @Override public void onSuccess(List<SpherChatMember> members, String role) {
+            @Override public void onSuccess(List<SpherChatMember> members, String role, String currentUserId) {
                 if (request != generation || rows == null) return;
                 myRole = role;
+                myUserId = currentUserId == null ? "" : currentUserId;
+                boolean canManage = "owner".equals(myRole) || "admin".equals(myRole);
+                addButton.setVisibility(canManage ? View.VISIBLE : View.GONE);
+                numberInput.setVisibility(canManage ? View.VISIBLE : View.GONE);
                 renderMembers(context, members);
             }
             @Override public void onError(String error) {
@@ -131,7 +135,7 @@ public class SpherChatMembersActivity extends BaseFragment {
             card.addView(number);
 
             boolean isOwner = "owner".equals(member.role);
-            boolean isSelf = member.userId.equals(getCurrentUserIdPlaceholder());
+            boolean isSelf = member.userId.equals(myUserId);
             if ("owner".equals(myRole) && !isOwner) {
                 TextView roleAction = button(context, "admin".equals(member.role) ? "Снять администратора" : "Назначить администратором");
                 roleAction.setTextColor(Color.WHITE);
@@ -140,7 +144,7 @@ public class SpherChatMembersActivity extends BaseFragment {
                 card.addView(roleAction, lp);
                 roleAction.setOnClickListener(v -> changeRole(context, member, "admin".equals(member.role) ? "member" : "admin"));
             }
-            if (!isOwner && ("owner".equals(myRole) || "admin".equals(myRole) || isSelf)) {
+            if (!isOwner && (("owner".equals(myRole) || "admin".equals(myRole)) || (isSelf && !"owner".equals(myRole)))) {
                 TextView remove = button(context, isSelf ? "Покинуть чат" : "Удалить участника");
                 remove.setBackgroundColor(0xffd9534f);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(38));
@@ -154,9 +158,6 @@ public class SpherChatMembersActivity extends BaseFragment {
             rows.addView(divider, new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(1)));
         }
     }
-
-    // This screen receives the authenticated user's ID from the members response in a future refinement.
-    private String getCurrentUserIdPlaceholder() { return ""; }
 
     private void addMember(Context context) {
         String number = numberInput.getText() == null ? "" : numberInput.getText().toString().trim();
@@ -190,7 +191,7 @@ public class SpherChatMembersActivity extends BaseFragment {
     private void removeMember(Context context, SpherChatMember member) {
         SpherApi.removeChatMember(token, chatId, member.userId, new SpherApi.ActionCallback() {
             @Override public void onSuccess(String value) {
-                if (member.userId.equals(getCurrentUserIdPlaceholder())) finishFragment();
+                if (member.userId.equals(myUserId)) finishFragment();
                 else loadMembers(context);
             }
             @Override public void onError(String error) { Toast.makeText(context, error, Toast.LENGTH_LONG).show(); }
