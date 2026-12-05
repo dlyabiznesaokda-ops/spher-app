@@ -27,7 +27,7 @@ import java.util.TimeZone;
 public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter {
 
     public interface Listener {
-        void onSpherDialogSelected(String spherChatId);
+        void onSpherDialogSelected(String spherChatId, String title);
     }
 
     private final Context context;
@@ -116,7 +116,7 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
                 if (currentPosition != RecyclerView.NO_POSITION && listener != null) {
                     String chatId = getSpherChatId(currentPosition);
                     if (chatId != null) {
-                        listener.onSpherDialogSelected(chatId);
+                        listener.onSpherDialogSelected(chatId, items.get(currentPosition).title);
                     }
                 }
             }
