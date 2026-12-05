@@ -173,7 +173,7 @@ public class SpherPhoneAuthActivity extends BaseFragment {
                 if (getParentActivity() == null || data == null || data.sessionToken == null || data.sessionToken.isEmpty()) return;
                 saveSession(number, data.sessionToken);
                 setBusy(false, "Вход выполнен.");
-                presentFragment(new SpherChatsActivity(data.sessionToken), true);
+                presentFragment(new SpherNativeDialogsActivity(), true);
             }
             @Override public void onError(String error) {
                 if (getParentActivity() == null) return;
@@ -190,7 +190,7 @@ public class SpherPhoneAuthActivity extends BaseFragment {
         SpherApi.getAuthSession(token, new SpherApi.AuthCallback() {
             @Override public void onSuccess(SpherAuthData data) {
                 if (getParentActivity() == null) return;
-                presentFragment(new SpherChatsActivity(token), true);
+                presentFragment(new SpherNativeDialogsActivity(), true);
             }
             @Override public void onError(String error) {
                 if (getParentActivity() == null) return;
