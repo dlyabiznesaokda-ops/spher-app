@@ -25,7 +25,6 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.SpherDialogRepository;
-import org.telegram.messenger.SpherChat;
 import org.telegram.messenger.SpherMessage;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.Adapters.SpherDialogsAdapter;
@@ -35,7 +34,6 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -126,7 +124,7 @@ public class SpherChatsActivity extends BaseFragment {
         FrameLayout listArea = new FrameLayout(context);
         dialogsList = new RecyclerListView(context);
         dialogsList.setLayoutManager(new LinearLayoutManager(context));
-        dialogsAdapter = new SpherDialogsAdapter(null, context, getCurrentAccount(),
+        dialogsAdapter = new SpherDialogsAdapter(context, getCurrentAccount(),
                 spherChatId -> presentFragment(new SpherChatsActivity(sessionToken, spherChatId, "Чат"), true));
         dialogsList.setAdapter(dialogsAdapter);
         listArea.addView(dialogsList, new FrameLayout.LayoutParams(-1, -1));
