@@ -389,7 +389,7 @@ app.post('/api/auth/phone/request', async (req, res) => {
     const phone = normalizeLoginIdentifier(req.body?.phone);
     if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер телефона или номер Spher в формате +222000001' });
     try {
-        const isSpherNumber = /^\\+222\\d{6}$/.test(phone);
+        const isSpherNumber = /^\+222\d{6}$/.test(phone);
         const [accounts] = await pool.query(
             isSpherNumber
                 ? 'SELECT telegram_user_id FROM spher_accounts WHERE spher_number = ? LIMIT 1'
@@ -428,7 +428,7 @@ app.post('/api/auth/phone/request', async (req, res) => {
 
 app.post('/api/auth/phone/verify', async (req, res) => {
     const phone = normalizeLoginIdentifier(req.body?.phone);
-    const isSpherNumber = /^\\+222\\d{6}$/.test(phone || '');
+    const isSpherNumber = /^\+222\d{6}$/.test(phone || '');
     const code = String(req.body?.code || '').trim();
     const displayName = String(req.body?.display_name || '').trim().slice(0, 120) || null;
     if (!phone || !/^\d{6}$/.test(code)) {
@@ -583,11 +583,11 @@ app.get('/api/auth/me', async (req, res) => {
 // === Собственная авторизация Spher (без Telegram) ===
 function normalizeLoginIdentifier(raw) {
     if (!raw) return null;
-    let value = String(raw).trim().replace(/[\\s()-]/g, '');
+    let value = String(raw).trim().replace(/[\s()-]/g, '');
     if (value.startsWith('00')) value = '+' + value.slice(2);
-    if (!value.startsWith('+') && /^222\\d{6}$/.test(value)) value = '+' + value;
+    if (!value.startsWith('+') && /^222\d{6}$/.test(value)) value = '+' + value;
     // Public Spher IDs use +222 followed by six digits (for example +222000001).
-    if (/^\\+222\\d{6}$/.test(value)) return value;
+    if (/^\+222\d{6}$/.test(value)) return value;
     return normalizePhone(value);
 }
 
