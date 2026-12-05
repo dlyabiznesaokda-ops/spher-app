@@ -341,7 +341,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         }
     });
 
-    app.patch('/api/chats/:chatId/members/:memberId/role', async (req, res) => {
+    app.post('/api/chats/:chatId/members/:memberId/role', async (req, res) => {
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
