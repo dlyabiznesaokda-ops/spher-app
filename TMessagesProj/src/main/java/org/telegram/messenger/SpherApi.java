@@ -254,13 +254,8 @@ public class SpherApi {
                 payload.put("phone", phone == null ? "" : phone.trim());
                 payload.put("code", code == null ? "" : code.trim());
                 JSONObject json = postPublicAuthJson("/api/auth/phone/verify", payload);
-                SpherAuthData data = new SpherAuthData(
-                        json.optString("spher_number", "+" + json.optString("user_id", "")),
-                        json.optString("user_id", ""),
-                        json.optLong("stars_balance", 0),
-                        json.optString("premium_until", null),
-                        json.optString("session_token", "")
-                );
+                // Keep phone verification on the same validated identity contract as every other Spher login.
+                SpherAuthData data = parseAuthData(json, null);
                 mainHandler.post(() -> callback.onSuccess(data));
             } catch (Exception e) {
                 mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось войти в Spher" : e.getMessage()));
