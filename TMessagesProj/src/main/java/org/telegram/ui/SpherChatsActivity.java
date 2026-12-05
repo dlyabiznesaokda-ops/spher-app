@@ -9,6 +9,9 @@ package org.telegram.ui;
 import android.content.Context;
 import android.content.Intent;
 import android.app.DownloadManager;
+import android.media.MediaRecorder;
+import android.media.MediaPlayer;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Environment;
@@ -51,6 +54,8 @@ import java.util.HashSet;
 import java.util.Set;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.util.Locale;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -90,6 +95,12 @@ public class SpherChatsActivity extends BaseFragment {
     private String currentAccountId = "";
     private final Map<String, Bitmap> attachmentPreviewCache = new HashMap<>();
     private final Set<String> attachmentPreviewLoading = new HashSet<>();
+    private static final int REQUEST_SPHER_RECORD_AUDIO = 7302;
+    private MediaRecorder voiceRecorder;
+    private File voiceRecordingFile;
+    private boolean recordingVoice;
+    private TextView voiceRecordButton;
+    private MediaPlayer activeVoicePlayer;
 
     public SpherChatsActivity(String token) {
         this(token, null, "Чаты");
@@ -110,6 +121,8 @@ public class SpherChatsActivity extends BaseFragment {
         uploadingAttachment = false;
         attachmentPreviewCache.clear();
         attachmentPreviewLoading.clear();
+        stopVoiceRecorder(false);
+        releaseVoicePlayer();
         dialogsLoadGeneration++;
         loading = false;
         sendingMessage = false;
@@ -382,6 +395,14 @@ public class SpherChatsActivity extends BaseFragment {
         attach.setGravity(Gravity.CENTER);
         attach.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 24));
         attachButton = attach;
+        TextView voice = label(context, "●", 19, 0xffe05252);
+        voice.setGravity(Gravity.CENTER);
+        voice.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 24));
+        voiceRecordButton = voice;
+        LinearLayout.LayoutParams voiceLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42));
+        voiceLp.rightMargin = AndroidUtilities.dp(6);
+        composer.addView(voice, voiceLp);
+        voice.setOnClickListener(v -> toggleVoiceRecording(context));
         LinearLayout.LayoutParams attachLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(42), AndroidUtilities.dp(42));
         attachLp.rightMargin = AndroidUtilities.dp(7);
         composer.addView(attach, attachLp);
@@ -473,11 +494,14 @@ public class SpherChatsActivity extends BaseFragment {
                             body.setOnClickListener(v -> loadSpherImagePreview(activity, sourceMessage, preview, body));
                             bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
                             bubbleContent.addView(preview, previewLp);
+                        } else if ("voice".equals(sourceMessage.messageType)) {
+                            body.setText("▶  Голосовое сообщение  ·  " + Math.max(1, sourceMessage.attachmentFileSize / 1024) + " КБ");
+                            body.setOnClickListener(v -> playSpherVoiceMessage(activity, sourceMessage, body));
                         } else {
                             body.setOnClickListener(v -> downloadSpherAttachment(activity, sourceMessage));
                         }
                     }
-                    if (!hasAttachment || !"photo".equals(sourceMessage.messageType)) {
+                    if (!hasAttachment || (!"photo".equals(sourceMessage.messageType))) {
                         bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
                     }
 
@@ -530,6 +554,164 @@ public class SpherChatsActivity extends BaseFragment {
                 }
             }
         });
+    }
+
+    private void toggleVoiceRecording(Context context) {
+        if (recordingVoice) {
+            stopVoiceRecorder(true);
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 23
+                && context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQUEST_SPHER_RECORD_AUDIO);
+            return;
+        }
+        startVoiceRecorder(context);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_SPHER_RECORD_AUDIO) {
+            Context context = getParentActivity();
+            if (context == null) return;
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startVoiceRecorder(context);
+            } else {
+                Toast.makeText(context, "Разреши доступ к микрофону для записи голосовых", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void startVoiceRecorder(Context context) {
+        try {
+            voiceRecordingFile = File.createTempFile("spher-voice-", ".m4a", context.getCacheDir());
+            voiceRecorder = new MediaRecorder();
+            voiceRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            voiceRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            voiceRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            voiceRecorder.setAudioEncodingBitRate(64000);
+            voiceRecorder.setAudioSamplingRate(44100);
+            voiceRecorder.setOutputFile(voiceRecordingFile.getAbsolutePath());
+            voiceRecorder.prepare();
+            voiceRecorder.start();
+            recordingVoice = true;
+            if (voiceRecordButton != null) {
+                voiceRecordButton.setText("■");
+                voiceRecordButton.setTextColor(Color.WHITE);
+                voiceRecordButton.setBackground(rounded(0xffe05252, 24));
+            }
+            Toast.makeText(context, "Идёт запись. Нажми ■, чтобы отправить.", Toast.LENGTH_SHORT).show();
+        } catch (Exception error) {
+            stopVoiceRecorder(false);
+            Toast.makeText(context, "Не удалось начать запись: " + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void stopVoiceRecorder(boolean upload) {
+        File recorded = voiceRecordingFile;
+        boolean wasRecording = recordingVoice;
+        recordingVoice = false;
+        if (voiceRecorder != null) {
+            try { if (wasRecording) voiceRecorder.stop(); } catch (Exception ignored) {}
+            try { voiceRecorder.reset(); } catch (Exception ignored) {}
+            try { voiceRecorder.release(); } catch (Exception ignored) {}
+            voiceRecorder = null;
+        }
+        if (voiceRecordButton != null) {
+            voiceRecordButton.setText("●");
+            voiceRecordButton.setTextColor(0xffe05252);
+            voiceRecordButton.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 24));
+        }
+        voiceRecordingFile = null;
+        if (!upload || !wasRecording || recorded == null || !recorded.exists()) {
+            if (recorded != null) recorded.delete();
+            return;
+        }
+        try {
+            long length = recorded.length();
+            if (length < 1000 || length > 4L * 1024 * 1024) {
+                recorded.delete();
+                Context context = getParentActivity();
+                if (context != null) Toast.makeText(context, "Запись пустая или превышает 4 МБ", Toast.LENGTH_LONG).show();
+                return;
+            }
+            byte[] data = new byte[(int) length];
+            try (FileInputStream input = new FileInputStream(recorded)) {
+                int offset = 0;
+                while (offset < data.length) {
+                    int count = input.read(data, offset, data.length - offset);
+                    if (count < 0) break;
+                    offset += count;
+                }
+                if (offset != data.length) throw new Exception("Не удалось прочитать запись");
+            }
+            Context context = getParentActivity();
+            if (context != null) uploadSpherAttachment(context, "voice-" + System.currentTimeMillis() + ".m4a", "audio/mp4", data);
+        } catch (Exception error) {
+            Context context = getParentActivity();
+            if (context != null) Toast.makeText(context, "Не удалось отправить запись", Toast.LENGTH_LONG).show();
+        } finally {
+            recorded.delete();
+        }
+    }
+
+    private void playSpherVoiceMessage(Context context, SpherMessage message, TextView button) {
+        button.setEnabled(false);
+        button.setText("Загружаем аудио…");
+        SpherApi.downloadAttachment(sessionToken, chatId, message.attachmentId,
+                new SpherApi.AttachmentDownloadCallback() {
+            @Override public void onSuccess(byte[] data, String mimeType, String fileName) {
+                try {
+                    File audio = File.createTempFile("spher-play-", ".m4a", context.getCacheDir());
+                    try (java.io.FileOutputStream output = new java.io.FileOutputStream(audio)) {
+                        output.write(data);
+                    }
+                    releaseVoicePlayer();
+                    activeVoicePlayer = new MediaPlayer();
+                    activeVoicePlayer.setDataSource(audio.getAbsolutePath());
+                    activeVoicePlayer.setOnCompletionListener(player -> {
+                        player.release();
+                        if (activeVoicePlayer == player) activeVoicePlayer = null;
+                        audio.delete();
+                        if (button.getParent() != null) {
+                            button.setEnabled(true);
+                            button.setText("▶  Голосовое сообщение");
+                        }
+                    });
+                    activeVoicePlayer.setOnErrorListener((player, what, extra) -> {
+                        player.release();
+                        if (activeVoicePlayer == player) activeVoicePlayer = null;
+                        audio.delete();
+                        if (button.getParent() != null) {
+                            button.setEnabled(true);
+                            button.setText("Не удалось воспроизвести · повторить");
+                        }
+                        return true;
+                    });
+                    activeVoicePlayer.prepareAsync();
+                    activeVoicePlayer.setOnPreparedListener(player -> {
+                        player.start();
+                        if (button.getParent() != null) button.setText("♫  Воспроизводится…");
+                    });
+                } catch (Exception error) {
+                    button.setEnabled(true);
+                    button.setText("Не удалось открыть аудио · повторить");
+                }
+            }
+            @Override public void onError(String error) {
+                button.setEnabled(true);
+                button.setText("Не удалось загрузить · повторить");
+            }
+        });
+    }
+
+    private void releaseVoicePlayer() {
+        if (activeVoicePlayer != null) {
+            try { activeVoicePlayer.stop(); } catch (Exception ignored) {}
+            try { activeVoicePlayer.release(); } catch (Exception ignored) {}
+            activeVoicePlayer = null;
+        }
     }
 
     private void chooseSpherAttachment() {
