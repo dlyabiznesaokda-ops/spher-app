@@ -103,8 +103,8 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
         DialogCell cell = (DialogCell) holder.itemView;
 
         DialogCell.CustomDialog dialog = new DialogCell.CustomDialog();
-        dialog.name = item.title;
-        dialog.message = item.lastMessage;
+        dialog.name = item.title == null ? "" : item.title;
+        dialog.message = item.lastMessage == null ? "" : item.lastMessage;
         dialog.unread_count = item.unreadCount;
         dialog.date = parseUnixSeconds(item.lastMessageAt);
         cell.setDialog(dialog);
