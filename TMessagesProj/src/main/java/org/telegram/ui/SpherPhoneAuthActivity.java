@@ -30,6 +30,14 @@ public class SpherPhoneAuthActivity extends BaseFragment {
     private TextView statusView;
     private boolean codeRequested;
     private boolean busy;
+    private int authRequestGeneration;
+
+    @Override
+    public void onFragmentDestroy() {
+        authRequestGeneration++;
+        busy = false;
+        super.onFragmentDestroy();
+    }
 
     @Override
     public View createView(Context context) {
@@ -143,9 +151,10 @@ public class SpherPhoneAuthActivity extends BaseFragment {
             return;
         }
         setBusy(true, "Отправляем SMS…");
+        final int requestGeneration = ++authRequestGeneration;
         SpherApi.requestPhoneCode(number, new SpherApi.ActionCallback() {
             @Override public void onSuccess(String value) {
-                if (getParentActivity() == null) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
                 codeRequested = true;
                 codeInput.setVisibility(View.VISIBLE);
                 verifyButton.setVisibility(View.VISIBLE);
@@ -153,7 +162,7 @@ public class SpherPhoneAuthActivity extends BaseFragment {
                 setBusy(false, "Код отправлен. Проверь SMS.");
             }
             @Override public void onError(String error) {
-                if (getParentActivity() == null) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
                 setBusy(false, error);
             }
         });
@@ -168,15 +177,20 @@ public class SpherPhoneAuthActivity extends BaseFragment {
             return;
         }
         setBusy(true, "Проверяем код…");
+        final int requestGeneration = ++authRequestGeneration;
         SpherApi.verifyPhoneCode(number, code, new SpherApi.AuthCallback() {
             @Override public void onSuccess(SpherAuthData data) {
-                if (getParentActivity() == null || data == null || data.sessionToken == null || data.sessionToken.isEmpty()) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
+                if (data == null || data.sessionToken == null || data.sessionToken.isEmpty()) {
+                    setBusy(false, "Сервер не вернул действительную сессию. Попробуй ещё раз.");
+                    return;
+                }
                 saveSession(number, data.sessionToken);
                 setBusy(false, "Вход выполнен.");
                 presentFragment(new SpherChatsActivity(data.sessionToken), true);
             }
             @Override public void onError(String error) {
-                if (getParentActivity() == null) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
                 setBusy(false, error);
             }
         });
@@ -187,13 +201,14 @@ public class SpherPhoneAuthActivity extends BaseFragment {
         String token = prefs.getString(KEY_TOKEN, "");
         if (token == null || token.isEmpty()) return;
         setBusy(true, "Проверяем сохранённую сессию…");
+        final int requestGeneration = ++authRequestGeneration;
         SpherApi.getAuthSession(token, new SpherApi.AuthCallback() {
             @Override public void onSuccess(SpherAuthData data) {
-                if (getParentActivity() == null) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
                 presentFragment(new SpherChatsActivity(token), true);
             }
             @Override public void onError(String error) {
-                if (getParentActivity() == null) return;
+                if (requestGeneration != authRequestGeneration || getParentActivity() == null) return;
                 prefs.edit().remove(KEY_TOKEN).remove(KEY_PHONE).apply();
                 setBusy(false, "Сессия истекла. Войди по номеру телефона.");
             }
