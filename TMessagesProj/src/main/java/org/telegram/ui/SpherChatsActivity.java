@@ -58,6 +58,7 @@ public class SpherChatsActivity extends BaseFragment {
     private RecyclerListView dialogsList;
     private SpherDialogsAdapter dialogsAdapter;
     private TextView listEmptyView;
+    private LinearLayout newChatPanel;
     private boolean loading;
     private String currentAccountId = "";
 
@@ -182,7 +183,11 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void showNewChatInput(Context context) {
+        if (newChatPanel != null && newChatPanel.getParent() == content) {
+            return;
+        }
         LinearLayout panel = new LinearLayout(context);
+        newChatPanel = panel;
         panel.setOrientation(LinearLayout.HORIZONTAL);
         panel.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
         EditText number = new EditText(context);
