@@ -327,6 +327,12 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void buildConversation(Context context) {
+        TextView membersButton = label(context, "Участники и управление", 13, 0xff3390ec);
+        membersButton.setGravity(Gravity.CENTER);
+        membersButton.setPadding(0, AndroidUtilities.dp(9), 0, AndroidUtilities.dp(9));
+        membersButton.setOnClickListener(v -> presentFragment(new SpherChatMembersActivity(sessionToken, chatId), true));
+        content.addView(membersButton, new LinearLayout.LayoutParams(-1, -2));
+
         messageScroll = new ScrollView(context);
         messageScroll.setFillViewport(true);
         items = new LinearLayout(context);
