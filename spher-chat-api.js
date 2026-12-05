@@ -37,6 +37,24 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     `);
 
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_attachments (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            chat_id BIGINT NOT NULL,
+            uploader_id BIGINT NOT NULL,
+            file_name VARCHAR(160) NOT NULL,
+            mime_type VARCHAR(80) NOT NULL,
+            file_size INT NOT NULL,
+            file_data MEDIUMBLOB NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_spher_attachments_chat (chat_id, id)
+        )
+    `);
+    try { await pool.query("ALTER TABLE spher_messages ADD COLUMN attachment_id BIGINT NULL"); }
+    catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+    try { await pool.query("ALTER TABLE spher_messages ADD COLUMN message_type VARCHAR(20) NOT NULL DEFAULT 'text'"); }
+    catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chat_reads (
             chat_id BIGINT NOT NULL,
             user_id BIGINT NOT NULL,
@@ -177,6 +195,88 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         } catch (error) {
             console.error('Spher chat read receipt error:', error);
             res.status(500).json({ error: 'Не удалось обновить статус прочтения' });
+        }
+    });
+
+    const allowedAttachmentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+
+    app.post('/api/chats/:chatId/attachments', async (req, res) => {
+        const conn = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const mimeType = String(req.body?.mime_type || '').toLowerCase();
+            const fileName = String(req.body?.file_name || 'attachment').replace(/[\\\\/\\x00-\\x1f\\x7f]/g, '_').slice(0, 160);
+            const encoded = String(req.body?.data_base64 || '');
+            if (!allowedAttachmentTypes.has(mimeType)) return res.status(415).json({ error: 'Разрешены только JPG, PNG, WEBP и PDF' });
+            if (!encoded || encoded.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+                return res.status(413).json({ error: 'Файл слишком большой или имеет неверный формат' });
+            }
+            const fileData = Buffer.from(encoded, 'base64');
+            if (!fileData.length || fileData.length > 4 * 1024 * 1024 || fileData.toString('base64') !== encoded) {
+                return res.status(413).json({ error: 'Максимальный размер файла — 4 МБ' });
+            }
+            if (mimeType === 'image/jpeg' && !(fileData[0] === 0xff && fileData[1] === 0xd8)) return res.status(400).json({ error: 'Файл не соответствует типу JPEG' });
+            if (mimeType === 'image/png' && fileData.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return res.status(400).json({ error: 'Файл не соответствует типу PNG' });
+            if (mimeType === 'image/webp' && (fileData.subarray(0, 4).toString() !== 'RIFF' || fileData.subarray(8, 12).toString() !== 'WEBP')) return res.status(400).json({ error: 'Файл не соответствует типу WEBP' });
+            if (mimeType === 'application/pdf' && fileData.subarray(0, 5).toString() !== '%PDF-') return res.status(400).json({ error: 'Файл не соответствует типу PDF' });
+
+            await conn.beginTransaction();
+            const [attachment] = await conn.query(
+                'INSERT INTO spher_attachments (chat_id, uploader_id, file_name, mime_type, file_size, file_data) VALUES (?, ?, ?, ?, ?, ?)',
+                [chatId, user.user_id, fileName || 'attachment', mimeType, fileData.length, fileData]
+            );
+            const label = mimeType.startsWith('image/') ? '[Фото]' : '[Документ]';
+            const [message] = await conn.query(
+                'INSERT INTO spher_messages (chat_id, sender_id, body, attachment_id, message_type) VALUES (?, ?, ?, ?, ?)',
+                [chatId, user.user_id, label, attachment.insertId, mimeType.startsWith('image/') ? 'photo' : 'document']
+            );
+            await conn.commit();
+            res.status(201).json({
+                success: true,
+                message: {
+                    id: String(message.insertId),
+                    chat_id: chatId,
+                    sender_id: String(user.user_id),
+                    body: label,
+                    message_type: mimeType.startsWith('image/') ? 'photo' : 'document',
+                    attachment: { id: String(attachment.insertId), file_name: fileName, mime_type: mimeType, file_size: fileData.length }
+                }
+            });
+        } catch (error) {
+            try { await conn.rollback(); } catch (_) {}
+            console.error('Spher attachment upload error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить файл' });
+        } finally {
+            conn.release();
+        }
+    });
+
+    app.get('/api/chats/:chatId/attachments/:attachmentId', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            const attachmentId = String(req.params.attachmentId || '');
+            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(attachmentId)) return res.status(400).json({ error: 'Некорректный ID файла' });
+            if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
+            const [rows] = await pool.query(
+                'SELECT file_name, mime_type, file_size, file_data FROM spher_attachments WHERE id = ? AND chat_id = ? LIMIT 1',
+                [attachmentId, chatId]
+            );
+            if (!rows.length) return res.status(404).json({ error: 'Файл не найден' });
+            res.setHeader('Content-Type', rows[0].mime_type);
+            res.setHeader('Content-Length', rows[0].file_size);
+            res.setHeader('Content-Disposition', "inline; filename*=UTF-8''" + encodeURIComponent(rows[0].file_name));
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Cache-Control', 'private, no-store');
+            res.send(rows[0].file_data);
+        } catch (error) {
+            console.error('Spher attachment download error:', error);
+            res.status(500).json({ error: 'Не удалось получить файл' });
         }
     });
 
