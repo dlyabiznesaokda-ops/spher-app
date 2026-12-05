@@ -7,7 +7,6 @@ import android.view.ViewGroup;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.SpherDialogRepository;
-import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Components.RecyclerListView;
 
@@ -32,16 +31,13 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
     }
 
     private final Context context;
-    private final DialogsActivity parentFragment;
     private final int currentAccount;
     private final Listener listener;
     private final ArrayList<SpherDialogRepository.DialogItem> items = new ArrayList<>();
     private final ArrayList<SpherDialogRepository.DialogItem> allItems = new ArrayList<>();
     private String filter = "";
 
-    public SpherDialogsAdapter(DialogsActivity parentFragment, Context context,
-                               int currentAccount, Listener listener) {
-        this.parentFragment = parentFragment;
+    public SpherDialogsAdapter(Context context, int currentAccount, Listener listener) {
         this.context = context;
         this.currentAccount = currentAccount;
         this.listener = listener;
@@ -97,7 +93,7 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
 
     @Override
     public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
-        DialogCell cell = new DialogCell(parentFragment, context, true, false, currentAccount, null);
+        DialogCell cell = new DialogCell(null, context, true, false, currentAccount, null);
         return new RecyclerView.ViewHolder(cell) { };
     }
 
