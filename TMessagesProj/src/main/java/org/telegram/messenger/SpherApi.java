@@ -401,6 +401,33 @@ public class SpherApi {
         });
     }
 
+    public static void createGroup(String token, String title, java.util.List<String> memberNumbers, ActionCallback callback) {
+        createMultiUserChat("/api/chats/group", token, title, memberNumbers, callback);
+    }
+
+    public static void createChannel(String token, String title, java.util.List<String> memberNumbers, ActionCallback callback) {
+        createMultiUserChat("/api/chats/channel", token, title, memberNumbers, callback);
+    }
+
+    private static void createMultiUserChat(String path, String token, String title,
+                                            java.util.List<String> memberNumbers, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("title", title == null ? "" : title.trim());
+                org.json.JSONArray members = new org.json.JSONArray();
+                if (memberNumbers != null) for (String number : memberNumbers) members.put(number);
+                payload.put("member_spher_numbers", members);
+                JSONObject result = authenticatedRequest(path, "POST", token, payload);
+                String chatId = result.optString("chat_id", "");
+                if (chatId.isEmpty()) throw new Exception("Spher API не вернул ID нового чата");
+                mainHandler.post(() -> callback.onSuccess(chatId));
+            } catch (Exception e) {
+                mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось создать чат" : e.getMessage()));
+            }
+        });
+    }
+
     public static void createDirectChat(String token, String peerNumber, ActionCallback callback) {
         executor.execute(() -> {
             try {
