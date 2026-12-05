@@ -670,6 +670,10 @@ public class SpherChatsActivity extends BaseFragment {
                     releaseVoicePlayer();
                     activeVoicePlayer = new MediaPlayer();
                     activeVoicePlayer.setDataSource(audio.getAbsolutePath());
+                    activeVoicePlayer.setOnPreparedListener(player -> {
+                        player.start();
+                        if (button.getParent() != null) button.setText("♫  Воспроизводится…");
+                    });
                     activeVoicePlayer.setOnCompletionListener(player -> {
                         player.release();
                         if (activeVoicePlayer == player) activeVoicePlayer = null;
@@ -690,10 +694,6 @@ public class SpherChatsActivity extends BaseFragment {
                         return true;
                     });
                     activeVoicePlayer.prepareAsync();
-                    activeVoicePlayer.setOnPreparedListener(player -> {
-                        player.start();
-                        if (button.getParent() != null) button.setText("♫  Воспроизводится…");
-                    });
                 } catch (Exception error) {
                     button.setEnabled(true);
                     button.setText("Не удалось открыть аудио · повторить");
