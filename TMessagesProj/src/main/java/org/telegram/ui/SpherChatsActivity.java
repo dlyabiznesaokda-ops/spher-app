@@ -319,9 +319,10 @@ public class SpherChatsActivity extends BaseFragment {
                 if (items == null) return;
                 items.removeAllViews();
                 if (messages.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
-                for (SpherMessage message : messages) {
-                    boolean outgoing = currentAccountId != null && !currentAccountId.isEmpty()
-                            && currentAccountId.equals(message.senderId);
+                List<org.telegram.messenger.SpherMessagePresentation> presentation =
+                        org.telegram.messenger.SpherMessagePresentation.from(messages, currentAccountId);
+                for (org.telegram.messenger.SpherMessagePresentation message : presentation) {
+                    boolean outgoing = message.outgoing;
                     LinearLayout bubbleContent = new LinearLayout(getParentActivity());
                     bubbleContent.setOrientation(LinearLayout.VERTICAL);
                     bubbleContent.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8),
@@ -332,7 +333,7 @@ public class SpherChatsActivity extends BaseFragment {
                     body.setMaxWidth(AndroidUtilities.dp(280));
                     bubbleContent.addView(body, new LinearLayout.LayoutParams(-2, -2));
 
-                    String time = formatMessageTime(message.createdAt);
+                    String time = message.timestampMillis > 0\n                            ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(message.timestampMillis))\n                            : "";
                     if (!time.isEmpty()) {
                         TextView timeView = label(getParentActivity(), time, 11,
                                 color(Theme.key_windowBackgroundWhiteGrayText, 0xff777777));
@@ -355,7 +356,7 @@ public class SpherChatsActivity extends BaseFragment {
                     messageScroll.post(() -> messageScroll.fullScroll(View.FOCUS_DOWN));
                 }
                 if (!messages.isEmpty()) {
-                    String lastReadId = messages.get(messages.size() - 1).id;
+                    String lastReadId = presentation.get(presentation.size() - 1).id;
                     SpherApi.markChatRead(sessionToken, chatId, lastReadId, new SpherApi.ActionCallback() {
                         @Override public void onSuccess(String ignored) {}
                         @Override public void onError(String error) {
