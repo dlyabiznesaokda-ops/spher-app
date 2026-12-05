@@ -166,6 +166,7 @@ public class SpherApi {
                 }
                 SpherAuthData data = new SpherAuthData(
                         json.optString("spher_number", "+" + json.optString("user_id", "")),
+                        json.optString("user_id", ""),
                         json.optLong("stars_balance", 0),
                         json.optString("premium_until", null),
                         json.optString("session_token", "")
@@ -237,6 +238,7 @@ public class SpherApi {
                 JSONObject json = postPublicAuthJson("/api/auth/phone/verify", payload);
                 SpherAuthData data = new SpherAuthData(
                         json.optString("spher_number", "+" + json.optString("user_id", "")),
+                        json.optString("user_id", ""),
                         json.optLong("stars_balance", 0),
                         json.optString("premium_until", null),
                         json.optString("session_token", "")
@@ -274,6 +276,7 @@ public class SpherApi {
                 }
                 SpherAuthData data = new SpherAuthData(
                         json.optString("spher_number", "+" + json.optString("user_id", "")),
+                        json.optString("user_id", ""),
                         json.optLong("stars_balance", 0),
                         json.optString("premium_until", null),
                         sessionToken
