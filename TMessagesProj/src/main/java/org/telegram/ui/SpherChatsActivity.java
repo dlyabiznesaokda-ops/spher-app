@@ -236,6 +236,11 @@ public class SpherChatsActivity extends BaseFragment {
         go.setBackground(rounded(0xff3390ec, 20));
         panel.addView(go, new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(42)));
         content.addView(panel, 0);
+        TextView createGroup = label(context, "Создать группу или канал", 13, 0xff3390ec);
+        createGroup.setGravity(Gravity.CENTER);
+        createGroup.setPadding(0, AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8));
+        createGroup.setOnClickListener(v -> presentFragment(new SpherCreateChatActivity(sessionToken), true));
+        content.addView(createGroup, 1);
         go.setOnClickListener(v -> {
             if (creatingNewChat) return;
             String peer = number.getText() == null ? "" : number.getText().toString().trim();
