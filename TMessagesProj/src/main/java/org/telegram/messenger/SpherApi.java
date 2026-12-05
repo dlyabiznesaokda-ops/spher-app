@@ -402,7 +402,7 @@ public class SpherApi {
     }
 
     public interface ChatMembersCallback {
-        void onSuccess(java.util.List<SpherChatMember> members, String myRole);
+        void onSuccess(java.util.List<SpherChatMember> members, String myRole, String myUserId);
         void onError(String error);
     }
 
@@ -421,7 +421,8 @@ public class SpherApi {
                             item.optString("role", "member")));
                 }
                 String role = result.optString("my_role", "member");
-                mainHandler.post(() -> callback.onSuccess(members, role));
+                String myUserId = result.optString("my_user_id", "");
+                mainHandler.post(() -> callback.onSuccess(members, role, myUserId));
             } catch (Exception e) {
                 mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Не удалось загрузить участников" : e.getMessage()));
             }
