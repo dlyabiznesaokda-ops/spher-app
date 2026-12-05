@@ -161,7 +161,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (!user) return;
             const chatId = String(req.params.chatId);
             const messageId = String(req.body?.last_read_message_id || '');
-            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(messageId)) {
+            if (!/^\d+$/.test(chatId) || !/^\d+$/.test(messageId)) {
                 return res.status(400).json({ error: 'Некорректный ID чата или сообщения' });
             }
             if (!await requireMembership(chatId, user.user_id)) {
