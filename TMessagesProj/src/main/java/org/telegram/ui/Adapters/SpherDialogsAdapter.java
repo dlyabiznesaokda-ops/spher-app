@@ -113,7 +113,7 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
         cell.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                int currentPosition = holder.getBindingAdapterPosition();
+                int currentPosition = holder.getAdapterPosition();
                 if (currentPosition != RecyclerView.NO_POSITION && listener != null) {
                     String chatId = getSpherChatId(currentPosition);
                     if (chatId != null) {
