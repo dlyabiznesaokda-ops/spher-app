@@ -125,7 +125,7 @@ public class SpherChatsActivity extends BaseFragment {
         dialogsList = new RecyclerListView(context);
         dialogsList.setLayoutManager(new LinearLayoutManager(context));
         dialogsAdapter = new SpherDialogsAdapter(context, getCurrentAccount(),
-                spherChatId -> presentFragment(new SpherChatsActivity(sessionToken, spherChatId, "Чат"), true));
+                (spherChatId, title) -> presentFragment(new SpherChatsActivity(sessionToken, spherChatId, title), true));
         dialogsList.setAdapter(dialogsAdapter);
         listArea.addView(dialogsList, new FrameLayout.LayoutParams(-1, -1));
 
