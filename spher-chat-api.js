@@ -201,8 +201,9 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     const allowedAttachmentTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 
     app.post('/api/chats/:chatId/attachments', async (req, res) => {
-        const conn = await pool.getConnection();
+        let conn = null;
         try {
+            conn = await pool.getConnection();
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
@@ -247,11 +248,11 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
                 }
             });
         } catch (error) {
-            try { await conn.rollback(); } catch (_) {}
+            if (conn) { try { await conn.rollback(); } catch (_) {} }
             console.error('Spher attachment upload error:', error);
             res.status(500).json({ error: 'Не удалось загрузить файл' });
         } finally {
-            conn.release();
+            if (conn) conn.release();
         }
     });
 
