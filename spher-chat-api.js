@@ -206,10 +206,10 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const mimeType = String(req.body?.mime_type || '').toLowerCase();
-            const fileName = String(req.body?.file_name || 'attachment').replace(/[\\\\/\\x00-\\x1f\\x7f]/g, '_').slice(0, 160);
+            const fileName = String(req.body?.file_name || 'attachment').replaceAll('/', '_').replaceAll(String.fromCharCode(92), '_').replace(/[\x00-\x1f\x7f]/g, '_').slice(0, 160);
             const encoded = String(req.body?.data_base64 || '');
             if (!allowedAttachmentTypes.has(mimeType)) return res.status(415).json({ error: 'Разрешены только JPG, PNG, WEBP и PDF' });
             if (!encoded || encoded.length > 5_600_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
@@ -261,7 +261,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (!user) return;
             const chatId = String(req.params.chatId || '');
             const attachmentId = String(req.params.attachmentId || '');
-            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(attachmentId)) return res.status(400).json({ error: 'Некорректный ID файла' });
+            if (!/^\d+$/.test(chatId) || !/^\d+$/.test(attachmentId)) return res.status(400).json({ error: 'Некорректный ID файла' });
             if (!await requireMembership(chatId, user.user_id)) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const [rows] = await pool.query(
                 'SELECT file_name, mime_type, file_size, file_data FROM spher_attachments WHERE id = ? AND chat_id = ? LIMIT 1',
@@ -290,16 +290,19 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
             const before = String(req.query.before || '');
             const params = [chatId];
-            let where = 'chat_id = ?';
+            let where = 'm.chat_id = ?';
             if (before && /^\d+$/.test(before)) {
-                where += ' AND id < ?';
+                where += ' AND m.id < ?';
                 params.push(before);
             }
             params.push(limit);
             const [items] = await pool.query(
-                `SELECT id, chat_id, sender_id, body, created_at
-                 FROM spher_messages WHERE ${where}
-                 ORDER BY id DESC LIMIT ?`,
+                `SELECT m.id, m.chat_id, m.sender_id, m.body, m.message_type, m.attachment_id, m.created_at,
+                        a.file_name AS attachment_file_name, a.mime_type AS attachment_mime_type, a.file_size AS attachment_file_size
+                 FROM spher_messages m
+                 LEFT JOIN spher_attachments a ON a.id = m.attachment_id
+                 WHERE ${where}
+                 ORDER BY m.id DESC LIMIT ?`,
                 params
             );
             res.json({ success: true, items: items.reverse() });
@@ -389,7 +392,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             const membership = await requireMembership(chatId, user.user_id);
             if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const [items] = await pool.query(
@@ -415,7 +418,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             const membership = await requireMembership(chatId, user.user_id);
             if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             if (!['owner', 'admin'].includes(membership.role)) return res.status(403).json({ error: 'Добавлять участников могут только администраторы' });
@@ -448,7 +451,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const chatId = String(req.params.chatId || '');
             const memberId = String(req.params.memberId || '');
             const role = String(req.body?.role || '');
-            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
+            if (!/^\d+$/.test(chatId) || !/^\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
             if (!['admin', 'member'].includes(role)) return res.status(400).json({ error: 'Недопустимая роль' });
             const membership = await requireMembership(chatId, user.user_id);
             if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
@@ -470,7 +473,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             if (!user) return;
             const chatId = String(req.params.chatId || '');
             const memberId = String(req.params.memberId || '');
-            if (!/^\\d+$/.test(chatId) || !/^\\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
+            if (!/^\d+$/.test(chatId) || !/^\d+$/.test(memberId)) return res.status(400).json({ error: 'Некорректный ID' });
             const membership = await requireMembership(chatId, user.user_id);
             if (!membership) return res.status(403).json({ error: 'Нет доступа к этому чату' });
             const isSelf = String(user.user_id) === memberId;
@@ -557,7 +560,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const contactId = String(req.params.contactUserId || '');
-            if (!/^\\d+$/.test(contactId)) {
+            if (!/^\d+$/.test(contactId)) {
                 return res.status(400).json({ error: 'Некорректный ID контакта' });
             }
             await pool.query(
