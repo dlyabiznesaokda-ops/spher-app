@@ -411,8 +411,11 @@ public class SpherChatsActivity extends BaseFragment {
                 if (!presentation.isEmpty()) {
                     String lastReadId = presentation.get(presentation.size() - 1).id;
                     SpherApi.markChatRead(sessionToken, chatId, lastReadId, new SpherApi.ActionCallback() {
-                        @Override public void onSuccess(String ignored) {}
+                        @Override public void onSuccess(String ignored) {
+                            if (requestGeneration != messagesLoadGeneration) return;
+                        }
                         @Override public void onError(String error) {
+                            if (requestGeneration != messagesLoadGeneration) return;
                             android.util.Log.w("SpherChatsActivity", "Read receipt failed: " + error);
                         }
                     });
