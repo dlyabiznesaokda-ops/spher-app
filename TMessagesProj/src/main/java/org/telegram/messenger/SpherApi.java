@@ -134,6 +134,30 @@ public class SpherApi {
         void onError(String error);
     }
 
+    // Every Spher login method must return the same identity/session contract.
+    // user_id is the internal database ID; spher_number is only the public display number.
+    private static SpherAuthData parseAuthData(JSONObject json, String fallbackToken) throws Exception {
+        String accountId = json.optString("user_id", "").trim();
+        String publicNumber = json.optString("spher_number", "").trim();
+        String sessionToken = json.optString("session_token", fallbackToken == null ? "" : fallbackToken).trim();
+        if (accountId.isEmpty() || "null".equals(accountId) || !accountId.matches("\\d+")) {
+            throw new Exception("Spher API не вернул корректный внутренний ID аккаунта");
+        }
+        if (sessionToken.isEmpty() || "null".equals(sessionToken)) {
+            throw new Exception("Spher API не вернул токен сессии");
+        }
+        if (publicNumber.isEmpty() || "null".equals(publicNumber)) {
+            publicNumber = "+" + accountId;
+        }
+        return new SpherAuthData(
+                publicNumber,
+                accountId,
+                json.optLong("stars_balance", 0),
+                json.optString("premium_until", null),
+                sessionToken
+        );
+    }
+
     public static void redeemAuthCode(String code, AuthCallback callback) {
         executor.execute(() -> {
             HttpURLConnection connection = null;
@@ -164,13 +188,7 @@ public class SpherApi {
                 if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
                     throw new Exception(json.optString("error", "Не удалось войти в Spher"));
                 }
-                SpherAuthData data = new SpherAuthData(
-                        json.optString("spher_number", "+" + json.optString("user_id", "")),
-                        json.optString("user_id", ""),
-                        json.optLong("stars_balance", 0),
-                        json.optString("premium_until", null),
-                        json.optString("session_token", "")
-                );
+                SpherAuthData data = parseAuthData(json, null);
                 mainHandler.post(() -> callback.onSuccess(data));
             } catch (Exception e) {
                 mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
@@ -274,13 +292,7 @@ public class SpherApi {
                 if (status < 200 || status >= 300 || !json.optBoolean("success", false)) {
                     throw new Exception(json.optString("error", "Сессия Spher недействительна"));
                 }
-                SpherAuthData data = new SpherAuthData(
-                        json.optString("spher_number", "+" + json.optString("user_id", "")),
-                        json.optString("user_id", ""),
-                        json.optLong("stars_balance", 0),
-                        json.optString("premium_until", null),
-                        sessionToken
-                );
+                SpherAuthData data = parseAuthData(json, sessionToken);
                 mainHandler.post(() -> callback.onSuccess(data));
             } catch (Exception e) {
                 mainHandler.post(() -> callback.onError(e.getMessage() == null ? "Ошибка соединения" : e.getMessage()));
