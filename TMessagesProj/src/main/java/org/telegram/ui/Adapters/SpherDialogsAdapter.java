@@ -125,18 +125,37 @@ public final class SpherDialogsAdapter extends RecyclerListView.SelectionAdapter
     }
 
     private static int parseUnixSeconds(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value == null || value.trim().isEmpty()) {
             return 0;
         }
-        // Spher timestamps are ISO-8601. Parse the stable date/time prefix
-        // without relying on newer Android java.time APIs.
+
         String normalized = value.trim().replace(' ', 'T');
-        normalized = normalized.length() >= 19 ? normalized.substring(0, 19) : normalized;
-        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
-        format.setTimeZone(TimeZone.getTimeZone("UTC"));
-        ParsePosition position = new ParsePosition(0);
-        Date date = format.parse(normalized, position);
-        return date == null || position.getIndex() != normalized.length()
-                ? 0 : (int) (date.getTime() / 1000L);
+        // SimpleDateFormat's RFC-822 zone pattern expects +0000, while
+        // ISO-8601 commonly supplies +00:00 or Z.
+        if (normalized.endsWith("Z") || normalized.endsWith("z")) {
+            normalized = normalized.substring(0, normalized.length() - 1) + "+0000";
+        } else if (normalized.matches(".*[+-]\\\\d{2}:\\\\d{2}$")) {
+            normalized = normalized.substring(0, normalized.length() - 3)
+                    + normalized.substring(normalized.length() - 2);
+        }
+
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SZ",
+                "yyyy-MM-dd'T'HH:mm:ssZ",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS",
+                "yyyy-MM-dd'T'HH:mm:ss"
+        };
+        for (String pattern : patterns) {
+            SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.US);
+            format.setLenient(false);
+            format.setTimeZone(TimeZone.getTimeZone("UTC"));
+            ParsePosition position = new ParsePosition(0);
+            Date date = format.parse(normalized, position);
+            if (date != null && position.getIndex() == normalized.length()) {
+                return (int) (date.getTime() / 1000L);
+            }
+        }
+        return 0;
     }
 }
