@@ -57,6 +57,7 @@ public class SpherChatsActivity extends BaseFragment {
     private TextView sendButton;
     private boolean sendingMessage;
     private int messagesLoadGeneration;
+    private int sendRequestGeneration;
     private EditText searchInput;
     private RecyclerListView dialogsList;
     private SpherDialogsAdapter dialogsAdapter;
@@ -82,6 +83,7 @@ public class SpherChatsActivity extends BaseFragment {
     public void onFragmentDestroy() {
         // Invalidate callbacks before the fragment's views are released.
         messagesLoadGeneration++;
+        sendRequestGeneration++;
         dialogsLoadGeneration++;
         loading = false;
         sendingMessage = false;
@@ -431,10 +433,12 @@ public class SpherChatsActivity extends BaseFragment {
         String text = messageInput.getText() == null ? "" : messageInput.getText().toString().trim();
         if (text.isEmpty()) return;
         sendingMessage = true;
+        final int requestGeneration = ++sendRequestGeneration;
         messageInput.setEnabled(false);
         if (sendButton != null) sendButton.setEnabled(false);
         SpherApi.sendMessage(sessionToken, chatId, text, new SpherApi.ActionCallback() {
             @Override public void onSuccess(String ignored) {
+                if (requestGeneration != sendRequestGeneration) return;
                 sendingMessage = false;
                 if (messageInput != null) {
                     messageInput.setText("");
@@ -444,6 +448,7 @@ public class SpherChatsActivity extends BaseFragment {
                 loadMessages();
             }
             @Override public void onError(String error) {
+                if (requestGeneration != sendRequestGeneration) return;
                 sendingMessage = false;
                 if (messageInput != null) messageInput.setEnabled(true);
                 if (sendButton != null) sendButton.setEnabled(true);
