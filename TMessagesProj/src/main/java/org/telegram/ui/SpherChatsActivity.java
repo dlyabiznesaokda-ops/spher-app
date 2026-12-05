@@ -75,6 +75,15 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        // Refresh the dialog preview and ordering when returning from a conversation.
+        if (chatId == null) {
+            loadChats();
+        }
+    }
+
+    @Override
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setTitle(chatId == null ? "Spher" : chatTitle);
