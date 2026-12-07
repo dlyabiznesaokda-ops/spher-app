@@ -324,7 +324,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
-            const number = String(req.params.number || '').replace(/^\\+/, '').trim();
+            const number = String(req.params.number || '').replace(/^\+/, '').trim();
             await pool.query(
                 `DELETE c FROM spher_contacts c
                  JOIN spher_accounts a ON a.user_id = c.contact_user_id
