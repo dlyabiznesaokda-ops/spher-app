@@ -163,8 +163,9 @@ public class ChangeNameActivity extends BaseFragment {
             SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
                 @Override
                 public void onSuccess(org.json.JSONObject profile) {
-                    String displayName = profile.optString("display_name", "");
-                    if (firstNameField == null || lastNameField == null || displayName.isEmpty()) return;
+                    String displayName = profile.optString("display_name", "").trim();
+                    if (displayName.isEmpty()) displayName = "Spher User";
+                    if (firstNameField == null || lastNameField == null) return;
                     if (!firstNameField.hasFocus()) {
                         String[] parts = displayName.trim().split("\\s+", 2);
                         firstNameField.setText(parts[0]);
