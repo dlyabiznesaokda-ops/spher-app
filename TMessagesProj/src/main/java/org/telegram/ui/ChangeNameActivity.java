@@ -17,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
@@ -25,6 +26,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -66,8 +68,12 @@ public class ChangeNameActivity extends BaseFragment {
                     finishFragment();
                 } else if (id == done_button) {
                     if (firstNameField.getText().length() != 0) {
-                        saveName();
-                        finishFragment();
+                        if (SpherApi.hasSession()) {
+                            saveSpherName();
+                        } else {
+                            saveName();
+                            finishFragment();
+                        }
                     }
                 }
             }
@@ -153,6 +159,25 @@ public class ChangeNameActivity extends BaseFragment {
             firstNameField.setSelection(firstNameField.length());
             lastNameField.setText(user.last_name);
         }
+        if (SpherApi.hasSession()) {
+            SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
+                @Override
+                public void onSuccess(org.json.JSONObject profile) {
+                    String displayName = profile.optString("display_name", "");
+                    if (firstNameField == null || lastNameField == null || displayName.isEmpty()) return;
+                    if (!firstNameField.hasFocus()) {
+                        String[] parts = displayName.trim().split("\\s+", 2);
+                        firstNameField.setText(parts[0]);
+                        lastNameField.setText(parts.length > 1 ? parts[1] : "");
+                    }
+                }
+
+                @Override
+                public void onError(String error) {
+                    // Keep the locally cached name if the profile endpoint is unavailable.
+                }
+            });
+        }
 
         return fragmentView;
     }
@@ -166,6 +191,36 @@ public class ChangeNameActivity extends BaseFragment {
             firstNameField.requestFocus();
             AndroidUtilities.showKeyboard(firstNameField);
         }
+    }
+
+    private void saveSpherName() {
+        String first = firstNameField.getText() == null ? "" : firstNameField.getText().toString().trim();
+        String last = lastNameField.getText() == null ? "" : lastNameField.getText().toString().trim();
+        String displayName = (first + " " + last).trim();
+        if (displayName.isEmpty()) return;
+        doneButton.setEnabled(false);
+        SpherApi.updateMyProfile(SpherApi.getSavedSessionToken(), displayName, new SpherApi.ProfileCallback() {
+            @Override
+            public void onSuccess(org.json.JSONObject profile) {
+                TLRPC.User currentUser = UserConfig.getInstance(currentAccount).getCurrentUser();
+                if (currentUser != null) {
+                    currentUser.first_name = first;
+                    currentUser.last_name = last;
+                    UserConfig.getInstance(currentAccount).saveConfig(true);
+                }
+                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
+                NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
+                finishFragment();
+            }
+
+            @Override
+            public void onError(String error) {
+                if (doneButton != null) doneButton.setEnabled(true);
+                if (getParentActivity() != null) {
+                    Toast.makeText(getParentActivity(), error == null ? "Не удалось сохранить имя" : error, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     private void saveName() {
