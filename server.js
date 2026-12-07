@@ -1,6 +1,7 @@
 const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
+const https = require('https');
 const installSpherChatApi = require('./spher-chat-api');
 
 const app = express();
@@ -150,18 +151,58 @@ const makeCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 let telegramUpdateOffset = 0;
 let telegramPollingStarted = false;
 
+async function telegramHttpsRequest(url, body, timeoutMs) {
+    return new Promise((resolve, reject) => {
+        const data = JSON.stringify(body);
+        const request = https.request(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data)
+            },
+            timeout: timeoutMs
+        }, response => {
+            let raw = '';
+            response.setEncoding('utf8');
+            response.on('data', chunk => { raw += chunk; });
+            response.on('end', () => {
+                let parsed;
+                try { parsed = JSON.parse(raw); }
+                catch (error) { reject(new Error('Telegram returned invalid JSON (HTTP ' + response.statusCode + ')')); return; }
+                resolve({
+                    ok: response.statusCode >= 200 && response.statusCode < 300,
+                    status: response.statusCode,
+                    json: async () => parsed
+                });
+            });
+        });
+        request.on('timeout', () => request.destroy(new Error('Telegram HTTPS request timeout')));
+        request.on('error', reject);
+        request.write(data);
+        request.end();
+    });
+}
+
 async function telegramCall(method, body) {
     const token = process.env.SPHER_BOT_TOKEN;
     if (!token) throw new Error('SPHER_BOT_TOKEN is not configured');
     let lastError;
     for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-            const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(method === 'getUpdates' ? 35000 : 15000)
-            });
+            const telegramUrl = 'https://api.telegram.org/bot' + token + '/' + method;
+            const timeoutMs = method === 'getUpdates' ? 35000 : 15000;
+            let response;
+            try {
+                response = await fetch(telegramUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                    signal: AbortSignal.timeout(timeoutMs)
+                });
+            } catch (fetchError) {
+                // Fall back to Node's native HTTPS client if Undici fetch fails on Render.
+                response = await telegramHttpsRequest(telegramUrl, body, timeoutMs);
+            }
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error(data.description || ('Telegram HTTP ' + response.status));
             return data.result;
@@ -624,8 +665,8 @@ function normalizePhone(raw) {
 
 app.post('/api/auth/request-code', async (req, res) => {
     try {
-        const phone = normalizePhone(req.body?.phone);
-        if (!phone) return res.status(400).json({ error: 'Укажи корректный номер телефона в международном формате' });
+        const phone = normalizeLoginIdentifier(req.body?.phone);
+        if (!phone) return res.status(400).json({ error: 'Укажи номер Spher в формате +222 000 000 001' });
 
         const [recent] = await pool.query(
             'SELECT id FROM spher_auth_codes WHERE phone = ? AND created_at > DATE_SUB(NOW(), INTERVAL 45 SECOND) AND used_at IS NULL LIMIT 1',
@@ -657,7 +698,7 @@ app.post('/api/auth/request-code', async (req, res) => {
 });
 
 app.post('/api/auth/verify-code', async (req, res) => {
-    const phone = normalizePhone(req.body?.phone);
+    const phone = normalizeLoginIdentifier(req.body?.phone);
     const code = String(req.body?.code || '').trim();
     const displayName = (req.body?.display_name || '').toString().trim().slice(0, 120) || null;
 
