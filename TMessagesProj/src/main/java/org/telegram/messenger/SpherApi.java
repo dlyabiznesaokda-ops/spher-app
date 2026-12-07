@@ -332,4 +332,143 @@ public class SpherApi {
         });
     }
 
+
+    // SpherAuthBot delivers one-time codes to the Telegram account linked to this phone.
+    public static void requestAuthCode(String phone, AuthCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                JSONObject result = authenticatedRequest("/api/auth/phone/request", "POST", "", payload);
+                SpherAuthData data = new SpherAuthData("", 0, null, "");
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось запросить код" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void verifyAuthCode(String phone, String code, String displayName, AuthCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("phone", phone == null ? "" : phone.trim());
+                payload.put("code", code == null ? "" : code.trim());
+                if (displayName != null && !displayName.trim().isEmpty()) {
+                    payload.put("display_name", displayName.trim());
+                }
+                JSONObject result = authenticatedRequest("/api/auth/phone/verify", "POST", "", payload);
+                SpherAuthData data = new SpherAuthData(
+                        result.optString("spher_number", result.optString("user_id", "")),
+                        result.optLong("stars_balance", 0),
+                        result.optString("premium_until", null),
+                        result.optString("session_token", "")
+                );
+                mainHandler.post(() -> callback.onSuccess(data));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось войти в Spher" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public interface StarsBalanceCallback {
+        void onSuccess(long balance, String premiumUntil, String spherNumber);
+        void onError(String error);
+    }
+
+    public interface StarsHistoryCallback {
+        void onSuccess(java.util.List<JSONObject> items);
+        void onError(String error);
+    }
+
+    public static void getStarsBalance(String token, StarsBalanceCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/stars/balance", "GET", token, null);
+                long balance = result.optLong("stars_balance", 0);
+                String premium = result.optString("premium_until", null);
+                if ("null".equals(premium)) premium = null;
+                String number = result.optString("spher_number", "");
+                String finalPremium = premium;
+                mainHandler.post(() -> callback.onSuccess(balance, finalPremium, number));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось получить баланс" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void getStarsHistory(String token, StarsHistoryCallback callback) {
+        executor.execute(() -> {
+            try {
+                org.json.JSONArray array = authenticatedRequest("/api/stars/history?limit=50", "GET", token, null).optJSONArray("items");
+                java.util.ArrayList<JSONObject> items = new java.util.ArrayList<>();
+                if (array != null) {
+                    for (int i = 0; i < array.length(); i++) items.add(array.getJSONObject(i));
+                }
+                mainHandler.post(() -> callback.onSuccess(items));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось получить историю" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void listGifts(String token, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                org.json.JSONArray array = authenticatedRequest("/api/gifts", "GET", token, null).optJSONArray("items");
+                StringBuilder value = new StringBuilder();
+                if (array != null) {
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject gift = array.getJSONObject(i);
+                        if (value.length() > 0) value.append("\\n");
+                        value.append(gift.optString("id", "")).append("|")
+                                .append(gift.optString("name", "")).append("|")
+                                .append(gift.optLong("price_stars", 0));
+                    }
+                }
+                String result = value.toString();
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить подарки" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void transferStars(String token, String peerNumber, long amount, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("peer_spher_number", peerNumber == null ? "" : peerNumber.trim());
+                payload.put("amount", amount);
+                JSONObject result = authenticatedRequest("/api/stars/transfer", "POST", token, payload);
+                String balance = String.valueOf(result.optLong("stars_balance", 0));
+                mainHandler.post(() -> callback.onSuccess(balance));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось перевести Spher Stars" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void sendGift(String token, String peerNumber, long giftId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("peer_spher_number", peerNumber == null ? "" : peerNumber.trim());
+                payload.put("gift_id", giftId);
+                JSONObject result = authenticatedRequest("/api/gifts/send", "POST", token, payload);
+                String balance = String.valueOf(result.optLong("stars_balance", 0));
+                mainHandler.post(() -> callback.onSuccess(balance));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось отправить подарок" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
 }
