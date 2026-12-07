@@ -1909,7 +1909,7 @@
     <string name="ALongTimeAgo">last seen a long time ago</string>
     <string name="NewMessageTitle">New Message</string>
     <string name="InviteFriendsHelp">Select contacts to invite them to Spher</string>
-    <string name="InviteToSpher">INVITE TO TELEGRAM</string>
+    <string name="InviteToSpher">INVITE TO SPHER</string>
     <string name="ShareSpher2">Share Spher</string>
     <string name="UpdateContactsTitle">Update contacts?</string>
     <string name="UpdateContactsMessage">Spher has detected many unsynced contacts, would you like to sync them now? Choose \'OK\' if you\'re using your own device, SIM card and Google account.</string>
@@ -11633,7 +11633,7 @@
 
     <!-- Restored missing resources; names retained for Java references -->
 <string name="MapPreviewProviderTelegram">Spher</string>
-<string name="InviteToTelegram">INVITE TO TELEGRAM</string>
+<string name="InviteToTelegram">INVITE TO SPHER</string>
 <string name="ShareTelegram2">Share Spher</string>
 <string name="TelegramFAQ">Spher FAQ</string>
 <string name="TelegramFaq">Spher FAQ</string>
