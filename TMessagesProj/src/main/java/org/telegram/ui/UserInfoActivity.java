@@ -614,53 +614,61 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private boolean valueSet;
     private boolean spherProfileLoading;
     private void setValue() {
-        if (valueSet) return;
+        if (valueSet || spherProfileLoading) return;
 
         final long selfId = getUserConfig().getClientUserId();
+        if (SpherApi.hasSession()) {
+            spherProfileLoading = true;
+            SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
+                @Override
+                public void onSuccess(org.json.JSONObject profile) {
+                    spherProfileLoading = false;
+                    String displayName = profile.optString("display_name", "Spher User").trim();
+                    if (displayName.isEmpty()) displayName = "Spher User";
+                    String[] parts = displayName.split("\\s+", 2);
+                    String first = parts[0];
+                    String last = parts.length > 1 ? parts[1] : "";
+                    String bio = profile.optString("bio", "");
+                    firstNameEdit.setText(first);
+                    lastNameEdit.setText(last);
+                    bioEdit.setText(bio);
+                    currentFirstName = first;
+                    currentLastName = last;
+                    currentBio = bio;
+
+                    TLRPC.UserFull full = getMessagesController().getUserFull(selfId);
+                    birthday = currentBirthday = full != null ? full.birthday : null;
+                    if (full != null && (full.flags2 & 64) != 0) {
+                        currentChannel = full.personal_channel_id;
+                        channel = getMessagesController().getChat(currentChannel);
+                    } else {
+                        currentChannel = 0;
+                        channel = null;
+                    }
+                    hadHours = full != null && full.business_work_hours != null;
+                    hadLocation = full != null && full.business_location != null;
+                    checkDone(true);
+                    if (listView != null && listView.adapter != null) {
+                        listView.adapter.update(true);
+                    }
+                    valueSet = true;
+                }
+
+                @Override
+                public void onError(String error) {
+                    spherProfileLoading = false;
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(),
+                                error == null ? "Не удалось загрузить профиль Spher" : error,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+            return;
+        }
+
         TLRPC.UserFull userFull = getMessagesController().getUserFull(selfId);
         if (userFull == null) {
-            if (SpherApi.hasSession()) {
-                if (!spherProfileLoading) {
-                    spherProfileLoading = true;
-                    SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
-                        @Override
-                        public void onSuccess(org.json.JSONObject profile) {
-                            spherProfileLoading = false;
-                            String displayName = profile.optString("display_name", "Spher User").trim();
-                            if (displayName.isEmpty()) displayName = "Spher User";
-                            String[] parts = displayName.split("\\s+", 2);
-                            String first = parts[0];
-                            String last = parts.length > 1 ? parts[1] : "";
-                            String bio = profile.optString("bio", "");
-                            firstNameEdit.setText(first);
-                            lastNameEdit.setText(last);
-                            bioEdit.setText(bio);
-                            currentFirstName = first;
-                            currentLastName = last;
-                            currentBio = bio;
-                            birthday = currentBirthday = null;
-                            currentChannel = 0;
-                            channel = null;
-                            checkDone(true);
-                            if (listView != null && listView.adapter != null) {
-                                listView.adapter.update(true);
-                            }
-                            valueSet = true;
-                        }
-
-                        @Override
-                        public void onError(String error) {
-                            spherProfileLoading = false;
-                            if (getParentActivity() != null) {
-                                android.widget.Toast.makeText(getParentActivity(),
-                                        error == null ? "Не удалось загрузить профиль Spher" : error,
-                                        android.widget.Toast.LENGTH_LONG).show();
-                            }
-                        }
-                    });
-                }
-                return;
-            }
             getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, getClassGuid());
             return;
         }
