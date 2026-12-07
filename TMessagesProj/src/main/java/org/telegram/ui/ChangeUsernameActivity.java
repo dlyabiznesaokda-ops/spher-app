@@ -230,6 +230,9 @@ public class ChangeUsernameActivity extends BaseFragment {
                 username = "";
             }
 
+            if (user.usernames == null) {
+                user.usernames = new ArrayList<>();
+            }
             notEditableUsernames.clear();
             usernames.clear();
             for (int i = 0; i < user.usernames.size(); ++i) {
