@@ -405,14 +405,19 @@ public class SpherApi {
     }
 
     public static void updateMyProfile(String token, String displayName, ProfileCallback callback) {
+        updateMyProfile(token, displayName, null, callback);
+    }
+
+    public static void updateMyProfile(String token, String displayName, String bio, ProfileCallback callback) {
         executor.execute(() -> {
             try {
                 JSONObject payload = new JSONObject();
                 payload.put("display_name", displayName == null ? "" : displayName.trim());
+                if (bio != null) payload.put("bio", bio.trim());
                 JSONObject result = authenticatedRequest("/api/profile", "PUT", token, payload);
                 mainHandler.post(() -> callback.onSuccess(result));
             } catch (Exception e) {
-                String message = e.getMessage() == null ? "Не удалось сохранить имя" : e.getMessage();
+                String message = e.getMessage() == null ? "Не удалось сохранить профиль" : e.getMessage();
                 mainHandler.post(() -> callback.onError(message));
             }
         });
