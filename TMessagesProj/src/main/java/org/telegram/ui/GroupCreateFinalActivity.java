@@ -703,9 +703,16 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
             for (Long id : selectedContacts) {
                 if (id == null) continue;
                 TLRPC.User member = getMessagesController().getUser(id);
-                if (member != null && member.phone != null && member.phone.replace("+", "").startsWith("222")) {
-                    memberNumbers.add("+" + member.phone);
+                if (member == null || member.phone == null || !member.phone.replace("+", "").startsWith("222")) {
+                    donePressed = false;
+                    showEditDoneProgress(false);
+                    if (editText != null) editText.setEnabled(true);
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(), "Все участники должны иметь виртуальные номера Spher (+222)", android.widget.Toast.LENGTH_LONG).show();
+                    }
+                    return;
                 }
+                memberNumbers.add("+" + member.phone.replace("+", ""));
             }
         }
         final String title = editText == null || editText.getText() == null ? "" : editText.getText().toString().trim();
