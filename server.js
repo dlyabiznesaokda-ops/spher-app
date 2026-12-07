@@ -64,6 +64,7 @@ async function initDb() {
                 phone VARCHAR(32) NULL UNIQUE,
                 display_name VARCHAR(120) NULL,
                 username VARCHAR(32) NULL UNIQUE,
+                bio TEXT NULL,
                 stars_balance BIGINT NOT NULL DEFAULT 1500,
                 premium_until DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -76,6 +77,7 @@ async function initDb() {
         if (!existingColumns.has('phone')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN phone VARCHAR(32) NULL UNIQUE');
         if (!existingColumns.has('display_name')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN display_name VARCHAR(120) NULL');
         if (!existingColumns.has('username')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN username VARCHAR(32) NULL UNIQUE');
+        if (!existingColumns.has('bio')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN bio TEXT NULL');
         try { await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000000001`);
         // New public Spher IDs use +222 followed by nine digits. Keep existing IDs valid.
@@ -842,7 +844,7 @@ async function authAccountFromRequest(req, res) {
         return null;
     }
     const [rows] = await pool.query(
-        `SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.display_name, a.username
+        `SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.display_name, a.username, a.bio
          FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1`,
         [hashSecret(token)]
@@ -865,6 +867,7 @@ app.get('/api/profile', async (req, res) => {
             spher_number: '+' + String(account.admin_number || account.spher_number),
             display_name: account.display_name || null,
             username: account.username || null,
+            bio: account.bio || null,
             stars_balance: Number(account.stars_balance),
             premium_until: account.premium_until
         });
@@ -876,12 +879,18 @@ app.get('/api/profile', async (req, res) => {
 
 app.put('/api/profile', async (req, res) => {
     const displayName = String(req.body?.display_name || '').trim().replace(/\\s+/g, ' ').slice(0, 120);
+    const hasBio = Object.prototype.hasOwnProperty.call(req.body || {}, 'bio');
+    const bio = hasBio ? String(req.body.bio || '').trim().slice(0, 500) : null;
     if (!displayName) return res.status(400).json({ error: 'Имя не может быть пустым' });
     try {
         const account = await authAccountFromRequest(req, res);
         if (!account) return;
-        await pool.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, account.user_id]);
-        res.json({ success: true, display_name: displayName });
+        if (hasBio) {
+            await pool.query('UPDATE spher_accounts SET display_name = ?, bio = ? WHERE user_id = ?', [displayName, bio, account.user_id]);
+        } else {
+            await pool.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, account.user_id]);
+        }
+        res.json({ success: true, display_name: displayName, bio });
     } catch (error) {
         console.error('Spher profile update failed:', error.message);
         res.status(500).json({ error: 'Не удалось сохранить имя' });
