@@ -63,6 +63,7 @@ async function initDb() {
                 telegram_username VARCHAR(64) NULL,
                 phone VARCHAR(32) NULL UNIQUE,
                 display_name VARCHAR(120) NULL,
+                username VARCHAR(32) NULL UNIQUE,
                 stars_balance BIGINT NOT NULL DEFAULT 1500,
                 premium_until DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -74,6 +75,7 @@ async function initDb() {
         if (!existingColumns.has('admin_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN admin_number BIGINT NULL UNIQUE');
         if (!existingColumns.has('phone')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN phone VARCHAR(32) NULL UNIQUE');
         if (!existingColumns.has('display_name')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN display_name VARCHAR(120) NULL');
+        if (!existingColumns.has('username')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN username VARCHAR(32) NULL UNIQUE');
         try { await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000000001`);
         // New public Spher IDs use +222 followed by nine digits. Keep existing IDs valid.
@@ -483,6 +485,26 @@ app.post('/api/auth/phone/request', async (req, res) => {
     }
 });
 
+
+async function ensureSpherSignupBonus(connection, userId, currentBalance) {
+    const [existing] = await connection.query(
+        "SELECT id FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
+        [userId]
+    );
+    if (existing.length) return Number(currentBalance || 0);
+    const balance = Math.max(0, Number(currentBalance || 0));
+    const nextBalance = Math.max(balance, 1500);
+    const granted = nextBalance - balance;
+    if (granted > 0) {
+        await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [nextBalance, userId]);
+    }
+    await connection.query(
+        'INSERT INTO spher_stars_ledger (user_id, amount, balance_after, kind, meta) VALUES (?,?,?,?,?)',
+        [userId, granted, nextBalance, 'signup_bonus', JSON.stringify({ note: 'Стартовый бонус Spher' })]
+    );
+    return nextBalance;
+}
+
 app.post('/api/auth/phone/verify', async (req, res) => {
     const phone = normalizeLoginIdentifier(req.body?.phone);
     const isSpherNumber = /^\+222(?:\d{6}|\d{9})$/.test(phone || '');
@@ -507,8 +529,8 @@ app.post('/api/auth/phone/verify', async (req, res) => {
         const numberIds = isSpherNumber ? spherNumberLookupValues(phone) : [];
         let [accounts] = await connection.query(
             isSpherNumber
-                ? 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE spher_number IN (?, ?) ORDER BY (spher_number = ?) DESC LIMIT 1 FOR UPDATE'
-                : 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
+                ? 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name, username FROM spher_accounts WHERE spher_number IN (?, ?) ORDER BY (spher_number = ?) DESC LIMIT 1 FOR UPDATE'
+                : 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name, username FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
             isSpherNumber ? [numberIds[0], numberIds[1] || numberIds[0], numberIds[0]] : [phone]
         );
         if (!accounts.length) {
@@ -520,6 +542,7 @@ app.post('/api/auth/phone/verify', async (req, res) => {
             await connection.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, account.user_id]);
             account.display_name = displayName;
         }
+        account.stars_balance = await ensureSpherSignupBonus(connection, account.user_id, account.stars_balance);
         const sessionToken = crypto.randomBytes(32).toString('hex');
         await connection.query(
             'INSERT INTO spher_sessions (user_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 90 DAY))',
@@ -534,6 +557,7 @@ app.post('/api/auth/phone/verify', async (req, res) => {
             stars_balance: Number(account.stars_balance),
             premium_until: account.premium_until,
             display_name: account.display_name || displayName,
+            username: account.username || null,
             session_token: sessionToken
         });
     } catch (error) {
@@ -619,7 +643,7 @@ app.get('/api/auth/me', async (req, res) => {
         const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
         if (!token) return res.status(401).json({ error: 'Требуется вход' });
         const [rows] = await pool.query(
-            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.phone, a.display_name FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
+            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.phone, a.display_name, a.username FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
@@ -630,7 +654,9 @@ app.get('/api/auth/me', async (req, res) => {
             stars_balance: Number(rows[0].stars_balance),
             premium_until: rows[0].premium_until,
             phone: rows[0].phone || null,
-            display_name: rows[0].display_name || null
+            display_name: rows[0].display_name || null,
+            username: rows[0].username || null,
+            internal_user_id: String(rows[0].user_id)
         });
     } catch (error) {
         console.error('Spher auth session error:', error);
@@ -782,6 +808,7 @@ app.post('/api/auth/verify-code', async (req, res) => {
             stars_balance: Number(account.stars_balance),
             premium_until: account.premium_until,
             display_name: account.display_name || displayName,
+            username: account.username || null,
             session_token: sessionToken
         });
     } catch (error) {
@@ -815,7 +842,7 @@ async function authAccountFromRequest(req, res) {
         return null;
     }
     const [rows] = await pool.query(
-        `SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until
+        `SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.display_name, a.username
          FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1`,
         [hashSecret(token)]
@@ -826,6 +853,84 @@ async function authAccountFromRequest(req, res) {
     }
     return rows[0];
 }
+
+
+app.get('/api/profile', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        res.json({
+            success: true,
+            internal_user_id: String(account.user_id),
+            spher_number: '+' + String(account.admin_number || account.spher_number),
+            display_name: account.display_name || null,
+            username: account.username || null,
+            stars_balance: Number(account.stars_balance),
+            premium_until: account.premium_until
+        });
+    } catch (error) {
+        console.error('Spher profile load failed:', error.message);
+        res.status(500).json({ error: 'Не удалось загрузить профиль Spher' });
+    }
+});
+
+app.put('/api/profile', async (req, res) => {
+    const displayName = String(req.body?.display_name || '').trim().replace(/\\s+/g, ' ').slice(0, 120);
+    if (!displayName) return res.status(400).json({ error: 'Имя не может быть пустым' });
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        await pool.query('UPDATE spher_accounts SET display_name = ? WHERE user_id = ?', [displayName, account.user_id]);
+        res.json({ success: true, display_name: displayName });
+    } catch (error) {
+        console.error('Spher profile update failed:', error.message);
+        res.status(500).json({ error: 'Не удалось сохранить имя' });
+    }
+});
+
+app.get('/api/profile/username/check', async (req, res) => {
+    const username = String(req.query.username || '').trim().replace(/^@/, '');
+    if (username && !/^[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$/.test(username)) {
+        return res.status(400).json({ available: false, error: 'Username: 5–32 символа, латинские буквы, цифры и _' });
+    }
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        if (!username) return res.json({ available: true });
+        const [rows] = await pool.query(
+            'SELECT user_id FROM spher_accounts WHERE username = ? AND user_id <> ? LIMIT 1',
+            [username, account.user_id]
+        );
+        res.json({ available: rows.length === 0 });
+    } catch (error) {
+        console.error('Spher username check failed:', error.message);
+        res.status(500).json({ available: false, error: 'Не удалось проверить username' });
+    }
+});
+
+app.put('/api/profile/username', async (req, res) => {
+    const username = String(req.body?.username || '').trim().replace(/^@/, '');
+    if (username && !/^[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]$/.test(username)) {
+        return res.status(400).json({ error: 'Username: 5–32 символа, латинские буквы, цифры и _' });
+    }
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        if (username) {
+            const [taken] = await pool.query(
+                'SELECT user_id FROM spher_accounts WHERE username = ? AND user_id <> ? LIMIT 1',
+                [username, account.user_id]
+            );
+            if (taken.length) return res.status(409).json({ error: 'Этот username уже занят' });
+        }
+        await pool.query('UPDATE spher_accounts SET username = ? WHERE user_id = ?', [username || null, account.user_id]);
+        res.json({ success: true, username: username || null });
+    } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Этот username уже занят' });
+        console.error('Spher username update failed:', error.message);
+        res.status(500).json({ error: 'Не удалось сохранить username' });
+    }
+});
 
 app.get('/api/stars/balance', async (req, res) => {
     try {
