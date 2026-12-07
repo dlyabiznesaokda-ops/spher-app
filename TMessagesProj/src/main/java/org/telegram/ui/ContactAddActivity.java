@@ -200,7 +200,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                         final TLRPC.User user = getMessagesController().getUser(user_id);
                         final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
                         if (addContact && SpherApi.hasSession() && !spherContactSaved) {
-                            String number = user == null || user.phone == null ? "" : user.phone.trim();
+                            String number = user == null || user.phone == null ? "" : user.phone.trim().replace("+", "");
                             if (!number.startsWith("222")) {
                                 android.widget.Toast.makeText(getParentActivity(), "У этого пользователя нет виртуального номера Spher (+222)", android.widget.Toast.LENGTH_LONG).show();
                                 return;
