@@ -160,7 +160,7 @@ public class SpherChatsActivity extends BaseFragment {
             @Override
             public void onItemClick(int id) {
                 // Telegram opens its side menu here; Spher opens settings for now.
-                if (id == -1) presentFragment(new ThemeActivity(0));
+                if (id == -1) presentFragment(new SpherProfileActivity(sessionToken), true);
             }
         });
 
