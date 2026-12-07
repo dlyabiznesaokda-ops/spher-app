@@ -74,7 +74,9 @@ async function initDb() {
         if (!existingColumns.has('phone')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN phone VARCHAR(32) NULL UNIQUE');
         if (!existingColumns.has('display_name')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN display_name VARCHAR(120) NULL');
         try { await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
-        await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000001`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000000001`);
+        // New public Spher IDs use +222 followed by nine digits. Keep existing IDs valid.
+        await pool.query('ALTER TABLE spher_number_allocator AUTO_INCREMENT = 222000000001');
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 888000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_ownership (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, user_id BIGINT NOT NULL, drop_id BIGINT NULL, issued_by VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_nft_owner(user_id))`);
@@ -151,14 +153,27 @@ let telegramPollingStarted = false;
 async function telegramCall(method, body) {
     const token = process.env.SPHER_BOT_TOKEN;
     if (!token) throw new Error('SPHER_BOT_TOKEN is not configured');
-    const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-    });
-    const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.description || 'Telegram Bot API error');
-    return data.result;
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const response = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(method === 'getUpdates' ? 35000 : 15000)
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.description || ('Telegram HTTP ' + response.status));
+            return data.result;
+        } catch (error) {
+            lastError = error;
+            const retryable = error.name === 'TypeError' || error.name === 'AbortError' || error.name === 'TimeoutError' || /fetch failed|network|timeout|socket/i.test(error.message || '');
+            if (!retryable || attempt === 3) break;
+            await new Promise(resolve => setTimeout(resolve, attempt * 1500));
+        }
+    }
+    const detail = lastError && lastError.cause ? lastError.message + ' (' + (lastError.cause.code || lastError.cause.message || 'network cause') + ')' : (lastError ? lastError.message : 'unknown error');
+    throw new Error(detail);
 }
 
 async function sendSpherBotMenu(chatId, text) {
@@ -256,7 +271,7 @@ async function sendSpherNumber(chatId, telegramUserId) {
     const account = accounts[0];
     await sendSpherBotMenu(chatId,
         '✨ <b>Твой профиль Spher</b>\n\n' +
-        '📱 Номер: <code>+' + String(account.admin_number || account.spher_number) + '</code>\n' +
+        '📱 Номер: <code>' + formatSpherNumber(account.admin_number || account.spher_number) + '</code>\n' +
         '⭐ Spher Stars: <b>' + Number(account.stars_balance || 0) + '</b>\n' +
         (account.premium_until ? '💎 Premium активен' : '💠 Premium не подключён')
     );
@@ -280,7 +295,7 @@ async function handleSpherBotUpdate(update) {
             const account = await ensureSpherAccountForTelegram(message.from.id, phone);
             await sendSpherBotMenu(message.chat.id,
                 '✅ <b>Номер привязан!</b>\n\n' +
-                'Твой постоянный номер Spher: <code>+' + String(account.spher_number) + '</code>\n\n' +
+                'Твой постоянный номер Spher: <code>' + formatSpherNumber(account.spher_number) + '</code>\n\n' +
                 'Теперь коды входа в приложение будут приходить сюда, в этот чат.'
             );
         } catch (error) {
@@ -387,9 +402,9 @@ app.get('/api/health', (req, res) => {
 // Login codes are delivered in Telegram; no SMS-provider credentials are exposed to the app.
 app.post('/api/auth/phone/request', async (req, res) => {
     const phone = normalizeLoginIdentifier(req.body?.phone);
-    if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер телефона или номер Spher в формате +222000001' });
+    if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер Spher в формате +222 000 000 001' });
     try {
-        const isSpherNumber = /^\+222\d{6}$/.test(phone);
+        const isSpherNumber = /^\+222(?:\d{6}|\d{9})$/.test(phone);
         const [accounts] = await pool.query(
             isSpherNumber
                 ? 'SELECT telegram_user_id FROM spher_accounts WHERE spher_number = ? LIMIT 1'
@@ -428,7 +443,7 @@ app.post('/api/auth/phone/request', async (req, res) => {
 
 app.post('/api/auth/phone/verify', async (req, res) => {
     const phone = normalizeLoginIdentifier(req.body?.phone);
-    const isSpherNumber = /^\+222\d{6}$/.test(phone || '');
+    const isSpherNumber = /^\+222(?:\d{6}|\d{9})$/.test(phone || '');
     const code = String(req.body?.code || '').trim();
     const displayName = String(req.body?.display_name || '').trim().slice(0, 120) || null;
     if (!phone || !/^\d{6}$/.test(code)) {
@@ -581,13 +596,20 @@ app.get('/api/auth/me', async (req, res) => {
 });
 
 // === Собственная авторизация Spher (без Telegram) ===
+function formatSpherNumber(raw) {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (!digits.startsWith('222') || (digits.length !== 9 && digits.length !== 12)) return '+' + digits;
+    const local = digits.slice(3);
+    return '+222 ' + (local.length === 9 ? local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6) : local);
+}
+
 function normalizeLoginIdentifier(raw) {
     if (!raw) return null;
     let value = String(raw).trim().replace(/[\s()-]/g, '');
     if (value.startsWith('00')) value = '+' + value.slice(2);
-    if (!value.startsWith('+') && /^222\d{6}$/.test(value)) value = '+' + value;
-    // Public Spher IDs use +222 followed by six digits (for example +222000001).
-    if (/^\+222\d{6}$/.test(value)) return value;
+    if (!value.startsWith('+') && /^222(?:\d{6}|\d{9})$/.test(value)) value = '+' + value;
+    // Accept legacy six-digit IDs and current nine-digit public Spher IDs.
+    if (/^\+222(?:\d{6}|\d{9})$/.test(value)) return value;
     return normalizePhone(value);
 }
 
