@@ -2158,7 +2158,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     // Данные Spher пока недоступны
                 }
             });
-            if ((user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession() && !spherProfileRequested) {
+            if ((myProfile || user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession() && !spherProfileRequested) {
                 spherProfileRequested = true;
                 SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
                     @Override
@@ -11453,7 +11453,7 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
 
             CharSequence newString = UserObject.getUserName(user);
-            if ((user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession()) {
+            if ((myProfile || user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession()) {
                 newString = TextUtils.isEmpty(spherDisplayName) ? "Spher User" : spherDisplayName;
             }
             String newString2;
