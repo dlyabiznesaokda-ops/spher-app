@@ -557,6 +557,32 @@ public class SpherApi {
         });
     }
 
+    public static void listNftDrops(String token, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/nft-drops", "GET", token, null);
+                String value = result.toString();
+                mainHandler.post(() -> callback.onSuccess(value));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить NFT-маркет" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void claimNftDrop(String token, String dropId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/nft-drops/" + dropId + "/claim", "POST", token, new JSONObject());
+                String value = result.optString("title", "NFT получен");
+                mainHandler.post(() -> callback.onSuccess(value));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось получить NFT" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void transferStars(String token, String peerNumber, long amount, ActionCallback callback) {
         executor.execute(() -> {
             try {
