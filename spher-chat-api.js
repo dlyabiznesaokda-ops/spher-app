@@ -298,8 +298,8 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         try {
             const user = await authenticatedUser(req, res);
             if (!user) return;
-            const number = String(req.body?.spher_number || '').replace(/^\\+/, '').trim();
-            if (!/^222\\d{6,12}$/.test(number)) {
+            const number = String(req.body?.spher_number || '').replace(/^\+/, '').trim();
+            if (!/^222\d{6,12}$/.test(number)) {
                 return res.status(400).json({ error: 'Укажи виртуальный номер Spher в формате +222…' });
             }
             const [peers] = await pool.query(
