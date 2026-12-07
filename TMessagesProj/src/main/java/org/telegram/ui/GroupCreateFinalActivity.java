@@ -703,7 +703,7 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
             for (Long id : selectedContacts) {
                 if (id == null) continue;
                 TLRPC.User member = getMessagesController().getUser(id);
-                if (member != null && member.phone != null && member.phone.startsWith("222")) {
+                if (member != null && member.phone != null && member.phone.replace("+", "").startsWith("222")) {
                     memberNumbers.add("+" + member.phone);
                 }
             }
