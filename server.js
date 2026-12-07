@@ -497,10 +497,24 @@ async function ensureSpherSignupBonus(connection, userId, currentBalance) {
         ? Math.max(0, Number(accountRows[0].stars_balance || 0))
         : Math.max(0, Number(currentBalance || 0));
     const [existing] = await connection.query(
-        "SELECT id FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
+        "SELECT id, amount FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
         [userId]
     );
-    if (existing.length) return balance;
+    if (existing.length) {
+        // Repair legacy zero/partial bonus entries, but never replenish Stars that were already spent.
+        const alreadyGranted = Math.max(0, Number(existing[0].amount || 0));
+        const missing = Math.max(0, 1500 - alreadyGranted);
+        if (missing > 0) {
+            const repairedBalance = balance + missing;
+            await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [repairedBalance, userId]);
+            await connection.query(
+                'UPDATE spher_stars_ledger SET amount = ?, balance_after = ?, meta = ? WHERE id = ?',
+                [1500, repairedBalance, JSON.stringify({ note: 'Стартовый бонус Spher (восстановлен)' }), existing[0].id]
+            );
+            return repairedBalance;
+        }
+        return balance;
+    }
     const nextBalance = Math.max(balance, 1500);
     const granted = nextBalance - balance;
     if (granted > 0) {
