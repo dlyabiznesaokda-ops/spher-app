@@ -134,7 +134,7 @@ async function initDb() {
         // Ensure the first public Spher number starts at +888000001,
         // including databases where the accounts table already existed.
         await pool.query('ALTER TABLE spher_accounts AUTO_INCREMENT = 888000001');
-        console.log("Spher account/auth tables are ready (public numbers start at +222000001; +888 is admin-only)!");
+        console.log("Spher account/auth tables are ready (new public numbers start at +222000000001; +888 is admin-only)!");
         await installSpherChatApi(app, pool, hashSecret);
     } catch (err) {
         console.error("Database initialization error:", err);
@@ -446,11 +446,12 @@ app.post('/api/auth/phone/request', async (req, res) => {
     if (!phone) return res.status(400).json({ success: false, error: 'Укажи номер Spher в формате +222 000 000 001' });
     try {
         const isSpherNumber = /^\+222(?:\d{6}|\d{9})$/.test(phone);
+        const numberIds = isSpherNumber ? spherNumberLookupValues(phone) : [];
         const [accounts] = await pool.query(
             isSpherNumber
-                ? 'SELECT telegram_user_id FROM spher_accounts WHERE spher_number = ? LIMIT 1'
+                ? 'SELECT telegram_user_id FROM spher_accounts WHERE spher_number IN (?, ?) ORDER BY (spher_number = ?) DESC LIMIT 1'
                 : 'SELECT telegram_user_id FROM spher_accounts WHERE phone = ? LIMIT 1',
-            [isSpherNumber ? Number(phone.slice(1)) : phone]
+            isSpherNumber ? [numberIds[0], numberIds[1] || numberIds[0], numberIds[0]] : [phone]
         );
         if (!accounts.length || !accounts[0].telegram_user_id) {
             return res.status(409).json({
@@ -503,11 +504,12 @@ app.post('/api/auth/phone/verify', async (req, res) => {
             return res.status(401).json({ success: false, error: 'Код неверный, уже использован или истёк.' });
         }
         await connection.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE id = ?', [codes[0].id]);
+        const numberIds = isSpherNumber ? spherNumberLookupValues(phone) : [];
         let [accounts] = await connection.query(
             isSpherNumber
-                ? 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE spher_number = ? LIMIT 1 FOR UPDATE'
+                ? 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE spher_number IN (?, ?) ORDER BY (spher_number = ?) DESC LIMIT 1 FOR UPDATE'
                 : 'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, display_name FROM spher_accounts WHERE phone = ? LIMIT 1 FOR UPDATE',
-            [isSpherNumber ? Number(phone.slice(1)) : phone]
+            isSpherNumber ? [numberIds[0], numberIds[1] || numberIds[0], numberIds[0]] : [phone]
         );
         if (!accounts.length) {
             await connection.rollback();
@@ -640,8 +642,24 @@ app.get('/api/auth/me', async (req, res) => {
 function formatSpherNumber(raw) {
     const digits = String(raw || '').replace(/\D/g, '');
     if (!digits.startsWith('222') || (digits.length !== 9 && digits.length !== 12)) return '+' + digits;
-    const local = digits.slice(3);
-    return '+222 ' + (local.length === 9 ? local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6) : local);
+    // Legacy six-digit local IDs are displayed in the current nine-digit style.
+    const local = digits.slice(3).padStart(9, '0');
+    return '+222 ' + local.slice(0, 3) + ' ' + local.slice(3, 6) + ' ' + local.slice(6);
+}
+
+function spherNumberLookupValues(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    if (!digits.startsWith('222')) return [];
+    const exact = Number(digits);
+    if (digits.length === 12) {
+        // Also resolve legacy six-digit IDs whose display form was padded to nine digits.
+        return [exact, Number('222' + digits.slice(-6))];
+    }
+    if (digits.length === 9) {
+        // Accept old short IDs and their padded display form.
+        return [exact, Number('222' + digits.slice(3).padStart(9, '0'))];
+    }
+    return [exact];
 }
 
 function normalizeLoginIdentifier(raw) {
