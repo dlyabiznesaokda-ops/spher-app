@@ -373,6 +373,81 @@ public class SpherApi {
         });
     }
 
+    public static String getSavedSessionToken() {
+        try {
+            if (ApplicationLoader.applicationContext == null) return "";
+            return ApplicationLoader.applicationContext.getSharedPreferences("spher_auth", 0)
+                    .getString("session_token", "");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static boolean hasSession() {
+        return !getSavedSessionToken().trim().isEmpty();
+    }
+
+    public interface ProfileCallback {
+        void onSuccess(JSONObject profile);
+        void onError(String error);
+    }
+
+    public static void getMyProfile(String token, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/profile", "GET", token, null);
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить профиль" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void updateMyProfile(String token, String displayName, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("display_name", displayName == null ? "" : displayName.trim());
+                JSONObject result = authenticatedRequest("/api/profile", "PUT", token, payload);
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить имя" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void checkSpherUsername(String token, String username, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                String encoded = java.net.URLEncoder.encode(username == null ? "" : username.trim(), "UTF-8");
+                JSONObject result = authenticatedRequest("/api/profile/username/check?username=" + encoded, "GET", token, null);
+                if (!result.optBoolean("available", false)) {
+                    throw new Exception(result.optString("error", "Этот username уже занят"));
+                }
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось проверить username" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void updateSpherUsername(String token, String username, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("username", username == null ? "" : username.trim());
+                JSONObject result = authenticatedRequest("/api/profile/username", "PUT", token, payload);
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить username" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public interface StarsBalanceCallback {
         void onSuccess(long balance, String premiumUntil, String spherNumber);
         void onError(String error);
