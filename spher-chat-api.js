@@ -260,5 +260,83 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         }
     });
 
+    // Spher-native contacts are stored independently of Telegram contacts.
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_contacts (
+            owner_user_id BIGINT NOT NULL,
+            contact_user_id BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (owner_user_id, contact_user_id),
+            INDEX idx_spher_contacts_contact (contact_user_id)
+        )
+    `);
+
+    app.get('/api/contacts', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [items] = await pool.query(
+                `SELECT a.spher_number, a.admin_number, a.display_name, a.username
+                 FROM spher_contacts c
+                 JOIN spher_accounts a ON a.user_id = c.contact_user_id
+                 WHERE c.owner_user_id = ?
+                 ORDER BY c.created_at DESC`,
+                [user.user_id]
+            );
+            res.json({ success: true, items: items.map(x => ({
+                spher_number: '+' + String(x.admin_number || x.spher_number),
+                display_name: x.display_name || 'Spher User',
+                username: x.username || null
+            })) });
+        } catch (error) {
+            console.error('Spher contacts list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить контакты Spher' });
+        }
+    });
+
+    app.post('/api/contacts', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const number = String(req.body?.spher_number || '').replace(/^\\+/, '').trim();
+            if (!/^222\\d{6,12}$/.test(number)) {
+                return res.status(400).json({ error: 'Укажи виртуальный номер Spher в формате +222…' });
+            }
+            const [peers] = await pool.query(
+                'SELECT user_id FROM spher_accounts WHERE spher_number = ? OR admin_number = ? LIMIT 1',
+                [number, number]
+            );
+            if (!peers.length) return res.status(404).json({ error: 'Пользователь Spher не найден' });
+            const peerId = Number(peers[0].user_id);
+            if (peerId === Number(user.user_id)) return res.status(400).json({ error: 'Нельзя добавить себя в контакты' });
+            await pool.query(
+                'INSERT IGNORE INTO spher_contacts (owner_user_id, contact_user_id) VALUES (?,?)',
+                [user.user_id, peerId]
+            );
+            res.status(201).json({ success: true, spher_number: '+' + number });
+        } catch (error) {
+            console.error('Spher contact add error:', error);
+            res.status(500).json({ error: 'Не удалось сохранить контакт Spher' });
+        }
+    });
+
+    app.delete('/api/contacts/:number', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const number = String(req.params.number || '').replace(/^\\+/, '').trim();
+            await pool.query(
+                `DELETE c FROM spher_contacts c
+                 JOIN spher_accounts a ON a.user_id = c.contact_user_id
+                 WHERE c.owner_user_id = ? AND (a.spher_number = ? OR a.admin_number = ?)`,
+                [user.user_id, number, number]
+            );
+            res.json({ success: true });
+        } catch (error) {
+            console.error('Spher contact delete error:', error);
+            res.status(500).json({ error: 'Не удалось удалить контакт Spher' });
+        }
+    });
+
     console.log('Spher native chat API ready');
 };
