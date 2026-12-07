@@ -489,12 +489,18 @@ app.post('/api/auth/phone/request', async (req, res) => {
 
 
 async function ensureSpherSignupBonus(connection, userId, currentBalance) {
+    const [accountRows] = await connection.query(
+        'SELECT stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE',
+        [userId]
+    );
+    const balance = accountRows.length
+        ? Math.max(0, Number(accountRows[0].stars_balance || 0))
+        : Math.max(0, Number(currentBalance || 0));
     const [existing] = await connection.query(
         "SELECT id FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
         [userId]
     );
-    if (existing.length) return Number(currentBalance || 0);
-    const balance = Math.max(0, Number(currentBalance || 0));
+    if (existing.length) return balance;
     const nextBalance = Math.max(balance, 1500);
     const granted = nextBalance - balance;
     if (granted > 0) {
@@ -858,9 +864,14 @@ async function authAccountFromRequest(req, res) {
 
 
 app.get('/api/profile', async (req, res) => {
+    let connection;
     try {
         const account = await authAccountFromRequest(req, res);
         if (!account) return;
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        account.stars_balance = await ensureSpherSignupBonus(connection, account.user_id, account.stars_balance);
+        await connection.commit();
         res.json({
             success: true,
             internal_user_id: String(account.user_id),
@@ -872,8 +883,11 @@ app.get('/api/profile', async (req, res) => {
             premium_until: account.premium_until
         });
     } catch (error) {
+        if (connection) await connection.rollback();
         console.error('Spher profile load failed:', error.message);
         res.status(500).json({ error: 'Не удалось загрузить профиль Spher' });
+    } finally {
+        if (connection) connection.release();
     }
 });
 
@@ -942,9 +956,14 @@ app.put('/api/profile/username', async (req, res) => {
 });
 
 app.get('/api/stars/balance', async (req, res) => {
+    let connection;
     try {
         const account = await authAccountFromRequest(req, res);
         if (!account) return;
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+        account.stars_balance = await ensureSpherSignupBonus(connection, account.user_id, account.stars_balance);
+        await connection.commit();
         res.json({
             success: true,
             stars_balance: Number(account.stars_balance),
@@ -952,8 +971,11 @@ app.get('/api/stars/balance', async (req, res) => {
             spher_number: '+' + String(account.admin_number || account.spher_number)
         });
     } catch (error) {
+        if (connection) await connection.rollback();
         console.error('stars balance error:', error);
         res.status(500).json({ error: 'Не удалось получить баланс' });
+    } finally {
+        if (connection) connection.release();
     }
 });
 
