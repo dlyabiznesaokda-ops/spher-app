@@ -54,6 +54,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
@@ -355,7 +356,11 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
                             createAfterUpload = true;
                             return;
                         }
-                        doneRequestId = MessagesController.getInstance(currentAccount).createChat(nameTextView.getText().toString(), new ArrayList<>(), descriptionTextView.getText().toString(), ChatObject.CHAT_TYPE_CHANNEL, false, null, null, -1, ChannelCreateActivity.this);
+                        if (SpherApi.hasSession()) {
+                            createSpherChannel();
+                        } else {
+                            doneRequestId = MessagesController.getInstance(currentAccount).createChat(nameTextView.getText().toString(), new ArrayList<>(), descriptionTextView.getText().toString(), ChatObject.CHAT_TYPE_CHANNEL, false, null, null, -1, ChannelCreateActivity.this);
+                        }
                     } else if (currentStep == 1) {
                         if (!isPrivate) {
                             if (descriptionTextView.length() == 0) {
@@ -994,6 +999,27 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         radioButtonCell2.setChecked(isPrivate, true);
         descriptionTextView.clearFocus();
         AndroidUtilities.hideKeyboard(descriptionTextView);
+    }
+
+    private void createSpherChannel() {
+        final String title = nameTextView == null || nameTextView.getText() == null ? "" : nameTextView.getText().toString().trim();
+        SpherApi.createMultiUserChat(SpherApi.getSavedSessionToken(), "/api/chats/channel", title, new ArrayList<>(), new SpherApi.ActionCallback() {
+            @Override
+            public void onSuccess(String id) {
+                donePressed = false;
+                updateDoneProgress(false);
+                presentFragment(new SpherChatsActivity(SpherApi.getSavedSessionToken(), id, title), true);
+            }
+
+            @Override
+            public void onError(String error) {
+                donePressed = false;
+                updateDoneProgress(false);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), error == null ? "Не удалось создать канал Spher" : error, android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     @Override

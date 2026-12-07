@@ -36,6 +36,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
@@ -611,10 +612,61 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
     private AdminedChannelsFetcher channels = new AdminedChannelsFetcher(currentAccount, true);
 
     private boolean valueSet;
+    private boolean spherProfileLoading;
     private void setValue() {
-        if (valueSet) return;
+        if (valueSet || spherProfileLoading) return;
 
         final long selfId = getUserConfig().getClientUserId();
+        if (SpherApi.hasSession()) {
+            spherProfileLoading = true;
+            SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
+                @Override
+                public void onSuccess(org.json.JSONObject profile) {
+                    spherProfileLoading = false;
+                    String displayName = profile.optString("display_name", "Spher User").trim();
+                    if (displayName.isEmpty()) displayName = "Spher User";
+                    String[] parts = displayName.split("\\s+", 2);
+                    String first = parts[0];
+                    String last = parts.length > 1 ? parts[1] : "";
+                    String bio = profile.optString("bio", "");
+                    firstNameEdit.setText(first);
+                    lastNameEdit.setText(last);
+                    bioEdit.setText(bio);
+                    currentFirstName = first;
+                    currentLastName = last;
+                    currentBio = bio;
+
+                    TLRPC.UserFull full = getMessagesController().getUserFull(selfId);
+                    birthday = currentBirthday = full != null ? full.birthday : null;
+                    if (full != null && (full.flags2 & 64) != 0) {
+                        currentChannel = full.personal_channel_id;
+                        channel = getMessagesController().getChat(currentChannel);
+                    } else {
+                        currentChannel = 0;
+                        channel = null;
+                    }
+                    hadHours = full != null && full.business_work_hours != null;
+                    hadLocation = full != null && full.business_location != null;
+                    checkDone(true);
+                    if (listView != null && listView.adapter != null) {
+                        listView.adapter.update(true);
+                    }
+                    valueSet = true;
+                }
+
+                @Override
+                public void onError(String error) {
+                    spherProfileLoading = false;
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(),
+                                error == null ? "Не удалось загрузить профиль Spher" : error,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+            return;
+        }
+
         TLRPC.UserFull userFull = getMessagesController().getUserFull(selfId);
         if (userFull == null) {
             getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, getClassGuid());
@@ -686,6 +738,50 @@ public class UserInfoActivity extends UniversalFragment implements NotificationC
         if (error && TextUtils.isEmpty(firstNameEdit.getText())) {
             BotWebViewVibrationEffect.APP_ERROR.vibrate();
             AndroidUtilities.shakeViewSpring(firstNameEdit, shiftDp = -shiftDp);
+            return;
+        }
+
+        if (SpherApi.hasSession()) {
+            String first = firstNameEdit.getText() == null ? "" : firstNameEdit.getText().toString().trim();
+            String last = lastNameEdit.getText() == null ? "" : lastNameEdit.getText().toString().trim();
+            String displayName = (first + " " + last).trim();
+            String bio = bioEdit.getText() == null ? "" : bioEdit.getText().toString().trim();
+            if (displayName.isEmpty()) {
+                BotWebViewVibrationEffect.APP_ERROR.vibrate();
+                AndroidUtilities.shakeViewSpring(firstNameEdit, shiftDp = -shiftDp);
+                return;
+            }
+            doneButtonDrawable.animateToProgress(1f);
+            SpherApi.updateMyProfile(SpherApi.getSavedSessionToken(), displayName, bio, new SpherApi.ProfileCallback() {
+                @Override
+                public void onSuccess(org.json.JSONObject profile) {
+                    TLRPC.User current = getUserConfig().getCurrentUser();
+                    if (current != null) {
+                        current.first_name = first;
+                        current.last_name = last;
+                        getUserConfig().saveConfig(true);
+                    }
+                    TLRPC.UserFull full = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                    if (full != null) {
+                        full.about = bio;
+                        getMessagesStorage().updateUserInfo(full, false);
+                    }
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.mainUserInfoChanged);
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
+                    doneButtonDrawable.animateToProgress(0f);
+                    finishFragment();
+                }
+
+                @Override
+                public void onError(String message) {
+                    doneButtonDrawable.animateToProgress(0f);
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(),
+                                message == null ? "Не удалось сохранить профиль Spher" : message,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
             return;
         }
 

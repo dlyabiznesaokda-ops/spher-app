@@ -45,6 +45,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ActionBar.ActionBar;
@@ -682,7 +683,11 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
                 createAfterUpload = true;
             } else {
                 showEditDoneProgress(true);
-                reqId = getMessagesController().createChat(editText.getText().toString(), selectedContacts, null, chatType, forImport, currentGroupCreateLocation, currentGroupCreateAddress, ttlPeriod, GroupCreateFinalActivity.this);
+                if (SpherApi.hasSession()) {
+                    createSpherGroup();
+                } else {
+                    reqId = getMessagesController().createChat(editText.getText().toString(), selectedContacts, null, chatType, forImport, currentGroupCreateLocation, currentGroupCreateAddress, ttlPeriod, GroupCreateFinalActivity.this);
+                }
             }
         });
 
@@ -690,6 +695,45 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
         floatingButton.imageView.setImageResource(R.drawable.checkbig);
 
         return fragmentView;
+    }
+
+    private void createSpherGroup() {
+        ArrayList<String> memberNumbers = new ArrayList<>();
+        if (selectedContacts != null) {
+            for (Long id : selectedContacts) {
+                if (id == null) continue;
+                TLRPC.User member = getMessagesController().getUser(id);
+                if (member == null || member.phone == null || !member.phone.replace("+", "").startsWith("222")) {
+                    donePressed = false;
+                    showEditDoneProgress(false);
+                    if (editText != null) editText.setEnabled(true);
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(), "Все участники должны иметь виртуальные номера Spher (+222)", android.widget.Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                memberNumbers.add("+" + member.phone.replace("+", ""));
+            }
+        }
+        final String title = editText == null || editText.getText() == null ? "" : editText.getText().toString().trim();
+        SpherApi.createMultiUserChat(SpherApi.getSavedSessionToken(), "/api/chats/group", title, memberNumbers, new SpherApi.ActionCallback() {
+            @Override
+            public void onSuccess(String id) {
+                donePressed = false;
+                showEditDoneProgress(false);
+                presentFragment(new SpherChatsActivity(SpherApi.getSavedSessionToken(), id, title), true);
+            }
+
+            @Override
+            public void onError(String error) {
+                donePressed = false;
+                showEditDoneProgress(false);
+                if (editText != null) editText.setEnabled(true);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), error == null ? "Не удалось создать группу Spher" : error, android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+        });
     }
 
     @Override
@@ -721,7 +765,11 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
                     if (delegate != null) {
                         delegate.didStartChatCreation();
                     }
-                    getMessagesController().createChat(editText.getText().toString(), selectedContacts, null, chatType, forImport, currentGroupCreateLocation, currentGroupCreateAddress, ttlPeriod, GroupCreateFinalActivity.this);
+                    if (SpherApi.hasSession()) {
+                        createSpherGroup();
+                    } else {
+                        getMessagesController().createChat(editText.getText().toString(), selectedContacts, null, chatType, forImport, currentGroupCreateLocation, currentGroupCreateAddress, ttlPeriod, GroupCreateFinalActivity.this);
+                    }
                 }
                 showAvatarProgress(false, true);
                 avatarEditor.setImageDrawable(null);

@@ -2365,6 +2365,24 @@ public class ContactsController extends BaseController {
             return;
         }
 
+        if (SpherApi.hasSession()) {
+            user.contact = true;
+            TLRPC.TL_contact localContact = contactsDict.get(user.id);
+            if (localContact == null) {
+                localContact = new TLRPC.TL_contact();
+                localContact.user_id = user.id;
+                contacts.add(localContact);
+                contactsDict.put(user.id, localContact);
+                ArrayList<TLRPC.TL_contact> localContacts = new ArrayList<>();
+                localContacts.add(localContact);
+                getMessagesStorage().putContacts(localContacts, false);
+            }
+            buildContactsSectionsArrays(true);
+            getNotificationCenter().postNotificationName(NotificationCenter.contactsDidLoad);
+            getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
+            return;
+        }
+
         final TLRPC.TL_contacts_addContact req = new TLRPC.TL_contacts_addContact();
         req.id = getMessagesController().getInputUser(user);
         req.first_name = user.first_name;

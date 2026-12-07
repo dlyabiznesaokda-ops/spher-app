@@ -62,6 +62,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
@@ -229,6 +230,9 @@ public class ChangeUsernameActivity extends BaseFragment {
                 username = "";
             }
 
+            if (user.usernames == null) {
+                user.usernames = new ArrayList<>();
+            }
             notEditableUsernames.clear();
             usernames.clear();
             for (int i = 0; i < user.usernames.size(); ++i) {
@@ -1280,10 +1284,8 @@ public class ChangeUsernameActivity extends BaseFragment {
         }
 
         if (!alert) {
-            String currentName = getUser().username;
-            if (currentName == null) {
-                currentName = "";
-            }
+            TLRPC.User currentUser = getUser();
+            String currentName = currentUser == null || currentUser.username == null ? "" : currentUser.username;
             if (name.equals(currentName)) {
                 if (statusTextView != null) {
                     statusTextView.setText(LocaleController.formatString("UsernameAvailable", R.string.UsernameAvailable, name));
@@ -1307,6 +1309,34 @@ public class ChangeUsernameActivity extends BaseFragment {
             lastCheckName = name;
             final String nameFinal = name;
             checkRunnable = () -> {
+                if (SpherApi.hasSession()) {
+                    SpherApi.checkSpherUsername(SpherApi.getSavedSessionToken(), nameFinal, new SpherApi.ProfileCallback() {
+                        @Override
+                        public void onSuccess(org.json.JSONObject profile) {
+                            if (lastCheckName == null || !lastCheckName.equals(nameFinal)) return;
+                            if (statusTextView != null) {
+                                statusTextView.setText(LocaleController.formatString("UsernameAvailable", R.string.UsernameAvailable, nameFinal));
+                                statusTextView.setTag(Theme.key_windowBackgroundWhiteGreenText);
+                                statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGreenText));
+                                if (helpCell != null) helpCell.update();
+                            }
+                            lastNameAvailable = true;
+                        }
+
+                        @Override
+                        public void onError(String error) {
+                            if (lastCheckName == null || !lastCheckName.equals(nameFinal)) return;
+                            if (statusTextView != null) {
+                                statusTextView.setText(error == null ? LocaleController.getString(R.string.UsernameInUse) : error);
+                                statusTextView.setTag(Theme.key_text_RedRegular);
+                                statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                                if (helpCell != null) helpCell.update();
+                            }
+                            lastNameAvailable = false;
+                        }
+                    });
+                    return;
+                }
                 TL_account.checkUsername req = new TL_account.checkUsername();
                 req.username = nameFinal;
                 checkReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1365,6 +1395,34 @@ public class ChangeUsernameActivity extends BaseFragment {
         }
         if (!username.isEmpty() && !checkUserName(username, false)) {
             shakeIfOff();
+            return;
+        }
+        if (SpherApi.hasSession()) {
+            if (getParentActivity() == null) return;
+            final AlertDialog spherProgress = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
+            SpherApi.updateSpherUsername(SpherApi.getSavedSessionToken(), username, new SpherApi.ProfileCallback() {
+                @Override
+                public void onSuccess(org.json.JSONObject profile) {
+                    try { spherProgress.dismiss(); } catch (Exception ignore) {}
+                    TLRPC.User current = getUser();
+                    if (current != null) current.username = username.isEmpty() ? null : username;
+                    UserConfig.getInstance(currentAccount).saveConfig(true);
+                    NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
+                    finishFragment();
+                }
+
+                @Override
+                public void onError(String error) {
+                    try { spherProgress.dismiss(); } catch (Exception ignore) {}
+                    if (getParentActivity() != null) {
+                        android.widget.Toast.makeText(getParentActivity(),
+                                error == null ? "Не удалось сохранить username" : error,
+                                android.widget.Toast.LENGTH_LONG).show();
+                    }
+                    shakeIfOff();
+                }
+            });
+            spherProgress.show();
             return;
         }
         TLRPC.User user = getUser();

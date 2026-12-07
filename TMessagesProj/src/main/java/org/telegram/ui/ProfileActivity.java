@@ -362,6 +362,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
 
     private SpherUserData spherUserData;
     private boolean spherDataRequested;
+    private String spherDisplayName;
+    private String spherUsername;
+    private boolean spherProfileRequested;
     private String nameTextViewRightDrawableContentDescription = null;
     private String nameTextViewRightDrawable2ContentDescription = null;
     private SimpleTextView[] onlineTextView = new SimpleTextView[4];
@@ -2143,18 +2146,38 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 return false;
             }
             SpherApi.getUserData(userId, new SpherApi.UserDataCallback() {
-   public void onSuccess(SpherUserData data) {
-    spherUserData = data;
-    if (nameTextView[0] != null) {
-        updateProfileData(false);
-    }
-}
+                public void onSuccess(SpherUserData data) {
+                    spherUserData = data;
+                    if (nameTextView[0] != null) {
+                        updateProfileData(false);
+                    }
+                }
 
-    @Override
-    public void onError(String error) {
-        // Данные Spher пока недоступны
-    }
-});
+                @Override
+                public void onError(String error) {
+                    // Данные Spher пока недоступны
+                }
+            });
+            if ((myProfile || user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession() && !spherProfileRequested) {
+                spherProfileRequested = true;
+                SpherApi.getMyProfile(SpherApi.getSavedSessionToken(), new SpherApi.ProfileCallback() {
+                    @Override
+                    public void onSuccess(org.json.JSONObject profile) {
+                        spherDisplayName = profile.optString("display_name", "");
+                        spherUsername = profile.optString("username", "");
+                        if (user != null && !spherUsername.isEmpty()) {
+                            user.username = spherUsername;
+                        }
+                        if (nameTextView[0] != null) updateProfileData(false);
+                    }
+
+                    @Override
+                    public void onError(String error) {
+                        spherDisplayName = "Spher User";
+                        if (nameTextView[0] != null) updateProfileData(false);
+                    }
+                });
+            }
 
             getNotificationCenter().addObserver(this, NotificationCenter.contactsDidLoad);
             getNotificationCenter().addObserver(this, NotificationCenter.newSuggestionsAvailable);
@@ -11430,6 +11453,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
             }
 
             CharSequence newString = UserObject.getUserName(user);
+            if ((myProfile || user.self || user.id == getUserConfig().getClientUserId()) && SpherApi.hasSession()) {
+                newString = TextUtils.isEmpty(spherDisplayName) ? "Spher User" : spherDisplayName;
+            }
             String newString2;
             boolean hiddenStatusButton = false;
             if (user.id == getUserConfig().getClientUserId()) {

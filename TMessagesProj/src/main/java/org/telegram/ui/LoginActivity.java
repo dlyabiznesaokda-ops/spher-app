@@ -668,7 +668,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         keyboardView.setViewToFindFocus(slideViewsContainer);
         keyboardLinearLayout.addView(keyboardView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, CustomPhoneKeyboardView.KEYBOARD_HEIGHT_DP));
 
-        views[VIEW_PHONE_INPUT] = new SpherLoginView(context);
+        views[VIEW_PHONE_INPUT] = new SpherLoginView(context); // Spher ID + SpherAuthBot authentication
         views[VIEW_CODE_MESSAGE] = new LoginActivitySmsView(context, AUTH_TYPE_MESSAGE);
         views[VIEW_CODE_SMS] = new LoginActivitySmsView(context, AUTH_TYPE_SMS);
         views[VIEW_CODE_FLASH_CALL] = new LoginActivitySmsView(context, AUTH_TYPE_FLASH_CALL);
@@ -1960,11 +1960,14 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
     private TLRPC.TL_help_termsOfService currentTermsOfService;
 
     private class SpherLoginView extends SlideView {
+        private EditText phoneInput;
         private EditText codeInput;
         private TextView messageView;
         private TextView accountView;
+        private TextView requestCodeButton;
         private boolean requestRunning;
         private boolean chatsOpened;
+        private boolean codeRequested;
         private final android.content.SharedPreferences prefs;
 
         SpherLoginView(Context context) {
@@ -1983,24 +1986,52 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             addView(title, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             TextView subtitle = new TextView(context);
-            subtitle.setText("Вход в отдельный аккаунт Spher");
+            subtitle.setText("Вход в аккаунт Spher");
             subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
             subtitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             subtitle.setGravity(Gravity.CENTER);
-            subtitle.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(28));
+            subtitle.setPadding(0, AndroidUtilities.dp(10), 0, AndroidUtilities.dp(20));
             addView(subtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             TextView instruction = new TextView(context);
-            instruction.setText("1. Открой @SpherAuthBot в Telegram\n2. Нажми /start\n3. Введи полученный шестизначный код");
+            instruction.setText("Введи свой номер Spher.\nНапример: +222 000 000 001. Код придёт в @SpherAuthBot.");
             instruction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             instruction.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-            instruction.setLineSpacing(AndroidUtilities.dp(5), 1f);
+            instruction.setLineSpacing(AndroidUtilities.dp(4), 1f);
+            instruction.setGravity(Gravity.CENTER);
             addView(instruction, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+            phoneInput = new EditText(context);
+            phoneInput.setSingleLine(true);
+            phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
+            phoneInput.setHint("+222 000 000 001");
+            phoneInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+            phoneInput.setGravity(Gravity.CENTER);
+            phoneInput.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            phoneInput.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+            phoneInput.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(12), Theme.getColor(Theme.key_windowBackgroundGray)));
+            phoneInput.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+            String savedPhone = prefs.getString("last_phone", "");
+            if (!TextUtils.isEmpty(savedPhone)) {
+                phoneInput.setText(savedPhone);
+            }
+            addView(phoneInput, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 18, 0, 0));
+
+            requestCodeButton = new TextView(context);
+            requestCodeButton.setText("Получить код");
+            requestCodeButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            requestCodeButton.setTypeface(Typeface.DEFAULT_BOLD);
+            requestCodeButton.setGravity(Gravity.CENTER);
+            requestCodeButton.setTextColor(0xFFFFFFFF);
+            requestCodeButton.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(12), Theme.getColor(Theme.key_featuredStickers_addButton)));
+            requestCodeButton.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+            requestCodeButton.setOnClickListener(v -> requestCode());
+            addView(requestCodeButton, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 14, 0, 0));
 
             codeInput = new EditText(context);
             codeInput.setSingleLine(true);
             codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-            codeInput.setHint("123456");
+            codeInput.setHint("Код из 6 цифр");
             codeInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
             codeInput.setGravity(Gravity.CENTER);
             codeInput.setLetterSpacing(0.18f);
@@ -2008,7 +2039,8 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             codeInput.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
             codeInput.setBackground(Theme.createRoundRectDrawable(AndroidUtilities.dp(12), Theme.getColor(Theme.key_windowBackgroundGray)));
             codeInput.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
-            addView(codeInput, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 22, 0, 0));
+            codeInput.setVisibility(GONE);
+            addView(codeInput, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 18, 0, 0));
 
             messageView = new TextView(context);
             messageView.setText("Код действует 10 минут и используется один раз.");
@@ -2025,14 +2057,48 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             accountView.setVisibility(GONE);
             accountView.setPadding(0, AndroidUtilities.dp(20), 0, 0);
             addView(accountView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
 
-            TextView help = new TextView(context);
-            help.setText("Нет кода? Вернись в бот и отправь /start ещё раз.");
-            help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            help.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-            help.setGravity(Gravity.CENTER);
-            help.setPadding(0, AndroidUtilities.dp(18), 0, 0);
-            addView(help, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        private void requestCode() {
+            if (requestRunning) return;
+            String phone = phoneInput.getText() == null ? "" : phoneInput.getText().toString().trim();
+            String compactPhone = phone.replaceAll("[\\s()-]", "");
+            if (!compactPhone.matches("\\+?222(\\d{6}|\\d{9})")) {
+                messageView.setText("Введи номер Spher в формате +222 000 000 001");
+                return;
+            }
+            requestRunning = true;
+            requestCodeButton.setEnabled(false);
+            messageView.setText("Отправляем код…");
+            prefs.edit().putString("last_phone", phone).apply();
+
+            SpherApi.requestAuthCode(phone, new SpherApi.AuthCallback() {
+                @Override
+                public void onSuccess(SpherAuthData data) {
+                    requestRunning = false;
+                    requestCodeButton.setEnabled(true);
+                    codeRequested = true;
+                    codeInput.setVisibility(VISIBLE);
+                    messageView.setText("Код отправлен. Введи его ниже и нажми Далее.");
+                    showDoneButton(true, true);
+                }
+
+                @Override
+                public void onError(String error) {
+                    requestRunning = false;
+                    requestCodeButton.setEnabled(true);
+                    if (error != null && error.startsWith("DEBUG_CODE:")) {
+                        String dbg = error.substring("DEBUG_CODE:".length());
+                        codeRequested = true;
+                        codeInput.setVisibility(VISIBLE);
+                        codeInput.setText(dbg);
+                        messageView.setText("Код получен (режим разработки). Нажми Далее.");
+                        showDoneButton(true, true);
+                    } else {
+                        messageView.setText(error == null ? "Не удалось отправить код" : error);
+                    }
+                }
+            });
         }
 
         @Override
@@ -2058,7 +2124,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
                     public void onError(String error) {
                         requestRunning = false;
                         prefs.edit().remove("session_token").apply();
-                        messageView.setText("Сессия не найдена. Получи новый код у @SpherAuthBot.");
+                        messageView.setText("Сессия не найдена. Введи номер и получи новый код.");
                     }
                 });
             }
@@ -2067,18 +2133,25 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         @Override
         public void onNextPressed(String ignored) {
             if (requestRunning) return;
+            if (!codeRequested) {
+                requestCode();
+                return;
+            }
+            String phone = phoneInput.getText() == null ? "" : phoneInput.getText().toString().trim();
             String code = codeInput.getText() == null ? "" : codeInput.getText().toString().trim();
             if (!code.matches("\\d{6}")) {
-                messageView.setText("Введи шестизначный код из @SpherAuthBot.");
+                messageView.setText("Введи шестизначный код.");
                 return;
             }
             requestRunning = true;
             messageView.setText("Проверяем код…");
-            SpherApi.redeemAuthCode(code, new SpherApi.AuthCallback() {
+            SpherApi.verifyAuthCode(phone, code, null, new SpherApi.AuthCallback() {
                 @Override
                 public void onSuccess(SpherAuthData data) {
                     requestRunning = false;
                     prefs.edit().putString("session_token", data.sessionToken).apply();
+                    phoneInput.setVisibility(GONE);
+                    requestCodeButton.setVisibility(GONE);
                     codeInput.setVisibility(GONE);
                     showAccount(data);
                 }
@@ -2093,17 +2166,28 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
 
         private void showAccount(SpherAuthData data) {
             showDoneButton(false, true);
+            phoneInput.setVisibility(GONE);
+            requestCodeButton.setVisibility(GONE);
             codeInput.setVisibility(GONE);
             accountView.setVisibility(VISIBLE);
-            accountView.setText("Аккаунт создан / вход выполнен\n\nSpher ID: " + data.userId +
+            accountView.setText("Вход выполнен\n\nSpher ID: " + data.userId +
                     "\nSpher Stars: " + data.starsBalance +
                     "\nSpher Premium: " + (TextUtils.isEmpty(data.premiumUntil) || "null".equals(data.premiumUntil) ? "не активен" : data.premiumUntil));
-            messageView.setText("Авторизация Spher подтверждена сервером.");
-            accountView.setText(accountView.getText() + "\n\nОткрываем чаты Spher…");
+            messageView.setText("Авторизация подтверждена сервером Spher.");
+            accountView.setText(accountView.getText() + "\n\nОткрываем чаты…");
             accountView.setClickable(false);
             if (!chatsOpened) {
                 chatsOpened = true;
-                LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true);
+                // OceanGram model: native Telegram UI (MainTabs/Dialogs), not custom list
+                try {
+                    android.os.Bundle args = new android.os.Bundle();
+                    args.putBoolean("afterSignup", false);
+                    MainTabsActivity mainTabsActivity = new MainTabsActivity();
+                    mainTabsActivity.prepareDialogsActivity(args);
+                    LoginActivity.this.presentFragment(mainTabsActivity, true);
+                } catch (Exception e) {
+                    LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true);
+                }
             }
         }
 

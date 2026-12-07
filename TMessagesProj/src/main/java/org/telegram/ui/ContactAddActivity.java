@@ -44,6 +44,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.MessagesStorage;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.utils.PhotoUtilities;
@@ -99,6 +100,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
     private long user_id;
     private boolean addContact;
+    private boolean spherContactSaved;
     private boolean focusNotes;
     private boolean needAddException;
     private String phone;
@@ -197,6 +199,33 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                     if (firstNameField.getText().length() != 0) {
                         final TLRPC.User user = getMessagesController().getUser(user_id);
                         final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
+                        if (addContact && SpherApi.hasSession() && !spherContactSaved) {
+                            String number = user == null || user.phone == null ? "" : user.phone.trim().replace("+", "");
+                            if (!number.startsWith("222")) {
+                                android.widget.Toast.makeText(getParentActivity(), "У этого пользователя нет виртуального номера Spher (+222)", android.widget.Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            String displayName = (firstNameField.getText().toString() + " " + lastNameField.getText().toString()).trim();
+                            if (doneButton != null) doneButton.setEnabled(false);
+                            SpherApi.addSpherContact(SpherApi.getSavedSessionToken(), "+" + number, new SpherApi.ActionCallback() {
+                                @Override
+                                public void onSuccess(String value) {
+                                    spherContactSaved = true;
+                                    if (doneButton != null) {
+                                        doneButton.setEnabled(true);
+                                        doneButton.performClick();
+                                    }
+                                }
+                                @Override
+                                public void onError(String error) {
+                                    if (doneButton != null) doneButton.setEnabled(true);
+                                    if (getParentActivity() != null) {
+                                        android.widget.Toast.makeText(getParentActivity(), error == null ? "Не удалось добавить контакт" : error, android.widget.Toast.LENGTH_LONG).show();
+                                    }
+                                }
+                            });
+                            return;
+                        }
                         user.first_name = firstNameField.getText().toString();
                         user.last_name = lastNameField.getText().toString();
                         user.contact = true;

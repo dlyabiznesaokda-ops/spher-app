@@ -7,19 +7,36 @@
 package org.telegram.ui;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.text.TextWatcher;
+import android.text.InputType;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
@@ -27,27 +44,64 @@ import org.telegram.messenger.SpherApi;
 import org.telegram.messenger.SpherChat;
 import org.telegram.messenger.SpherMessage;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.ActionBarMenuItem;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.MenuDrawable;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.AvatarDrawable;
+import org.telegram.ui.Components.FragmentFloatingButton;
+import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 /**
- * Telegram-inspired Spher shell: familiar chat list, search, avatars,
- * floating compose action, bottom navigation and native theme colors.
- * All chat data continues to come from Spher's own API.
+ * Spher chat screens built from the same Telegram UI components as the original
+ * client (ActionBar, RecyclerListView, avatars, theme colors, floating button).
+ * All chat data continues to come from Spher's own API (SpherApi).
  */
 public class SpherChatsActivity extends BaseFragment {
     private final String sessionToken;
     private final String chatId;
     private final String chatTitle;
+
+    // conversation screen
     private LinearLayout content;
-    private LinearLayout items;
+    private RecyclerListView messagesView;
+    private LinearLayoutManager messagesLayoutManager;
+    private MessagesAdapter messagesAdapter;
+    private TextView conversationEmptyView;
     private EditText messageInput;
-    private EditText searchInput;
+    private ImageView sendButton;
+    private final ArrayList<Object> rows = new ArrayList<>();
+    private String lastMessageKey = "";
+    private boolean firstMessagesLoad = true;
+    private boolean sending;
+    private boolean paused;
+    private final Runnable pollRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (paused || chatId == null) return;
+            loadMessages(false);
+            AndroidUtilities.runOnUIThread(this, 5000);
+        }
+    };
+
+    // chat list screen
+    private RecyclerListView listView;
+    private ChatsAdapter adapter;
+    private TextView emptyView;
     private final ArrayList<SpherChat> cachedChats = new ArrayList<>();
+    private final ArrayList<SpherChat> visibleChats = new ArrayList<>();
+    private String searchQuery = "";
     private boolean loading;
 
     public SpherChatsActivity(String token) {
@@ -62,298 +116,714 @@ public class SpherChatsActivity extends BaseFragment {
 
     @Override
     public View createView(Context context) {
+        if (chatId == null) {
+            createChatListView(context);
+        } else {
+            createConversationView(context);
+        }
+        return fragmentView;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        paused = false;
+        if (chatId == null) {
+            if (adapter != null) loadChats();
+        } else {
+            AndroidUtilities.cancelRunOnUIThread(pollRunnable);
+            AndroidUtilities.runOnUIThread(pollRunnable, 5000);
+        }
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        paused = true;
+        AndroidUtilities.cancelRunOnUIThread(pollRunnable);
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        super.onFragmentDestroy();
+        paused = true;
+        AndroidUtilities.cancelRunOnUIThread(pollRunnable);
+    }
+
+    // ------------------------------------------------------------------ chat list
+
+    private void createChatListView(Context context) {
+        actionBar.setBackButtonDrawable(new MenuDrawable());
+        actionBar.setTitle("Spher");
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                // Telegram opens its side menu here; Spher opens settings for now.
+                if (id == -1) presentFragment(new SpherProfileActivity(sessionToken), true);
+            }
+        });
+
+        ActionBarMenu menu = actionBar.createMenu();
+        ActionBarMenuItem searchItem = menu.addItem(0, R.drawable.outline_header_search)
+                .setIsSearchField(true)
+                .setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
+                    @Override
+                    public void onSearchCollapse() {
+                        searchQuery = "";
+                        applyFilter();
+                    }
+
+                    @Override
+                    public void onTextChanged(EditText editText) {
+                        searchQuery = editText.getText() == null ? "" : editText.getText().toString();
+                        applyFilter();
+                    }
+                });
+        searchItem.setSearchFieldHint("Поиск");
+
+        FrameLayout root = new FrameLayout(context);
+        root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        fragmentView = root;
+
+        listView = new RecyclerListView(context);
+        listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
+        listView.setSelectorDrawableColor(Theme.getColor(Theme.key_listSelector));
+        adapter = new ChatsAdapter();
+        listView.setAdapter(adapter);
+        listView.setOnItemClickListener((view, position) -> {
+            if (position < 0 || position >= visibleChats.size()) return;
+            SpherChat chat = visibleChats.get(position);
+            presentFragment(new SpherChatsActivity(sessionToken, chat.id, chat.getDisplayTitle()));
+        });
+        root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        emptyView = new TextView(context);
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setTextSize(15);
+        emptyView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        emptyView.setPadding(AndroidUtilities.dp(32), 0, AndroidUtilities.dp(32), 0);
+        emptyView.setText("Загружаем чаты…");
+        root.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+        FragmentFloatingButton fab = new FragmentFloatingButton(context, null);
+        fab.setImageResource(R.drawable.filled_fab_compose_32);
+        fab.setContentDescription("Новый чат");
+        fab.setOnClickListener(v -> showNewChatDialog(context));
+        root.addView(fab, FragmentFloatingButton.createDefaultLayoutParamsBig());
+
+        loadChats();
+    }
+
+    private void loadChats() {
+        if (loading) return;
+        loading = true;
+        SpherApi.getChats(sessionToken, new SpherApi.ChatsCallback() {
+            @Override
+            public void onSuccess(List<SpherChat> chats) {
+                loading = false;
+                if (adapter == null) return;
+                cachedChats.clear();
+                cachedChats.addAll(chats);
+                applyFilter();
+            }
+
+            @Override
+            public void onError(String error) {
+                loading = false;
+                if (adapter == null) return;
+                if (cachedChats.isEmpty()) {
+                    emptyView.setText(error == null || error.isEmpty() ? "Не удалось загрузить чаты" : error);
+                    emptyView.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    private void applyFilter() {
+        if (adapter == null) return;
+        String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+        visibleChats.clear();
+        for (SpherChat chat : cachedChats) {
+            if (q.isEmpty()
+                    || chat.getDisplayTitle().toLowerCase(Locale.ROOT).contains(q)
+                    || previewOf(chat).toLowerCase(Locale.ROOT).contains(q)) {
+                visibleChats.add(chat);
+            }
+        }
+        adapter.notifyDataSetChanged();
+        if (visibleChats.isEmpty()) {
+            emptyView.setText(q.isEmpty() ? "Пока нет чатов.\nНажмите на кнопку внизу, чтобы начать диалог." : "Ничего не найдено");
+            emptyView.setVisibility(View.VISIBLE);
+        } else {
+            emptyView.setVisibility(View.GONE);
+        }
+    }
+
+    private static String previewOf(SpherChat chat) {
+        if (chat.lastMessage == null || chat.lastMessage.isEmpty() || "null".equals(chat.lastMessage)) return "";
+        return chat.lastMessage.replace('\n', ' ');
+    }
+
+    private void showNewChatDialog(Context context) {
+        EditText number = new EditText(context);
+        number.setSingleLine(true);
+        number.setTextSize(16);
+        number.setHint("Номер Spher: +222…");
+        number.setInputType(InputType.TYPE_CLASS_PHONE);
+        number.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        number.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+        number.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(12), AndroidUtilities.dp(24), AndroidUtilities.dp(12));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Новый чат");
+        builder.setView(number);
+        builder.setPositiveButton("Начать", (dialog, which) -> {
+            String peer = number.getText() == null ? "" : number.getText().toString().trim();
+            if (peer.isEmpty()) {
+                Toast.makeText(context, "Введите номер Spher", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SpherApi.createDirectChat(sessionToken, peer, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) { presentFragment(new SpherChatsActivity(sessionToken, id, peer)); }
+                @Override public void onError(String error) { Toast.makeText(context, error == null ? "Ошибка" : error, Toast.LENGTH_LONG).show(); }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private class ChatsAdapter extends RecyclerListView.SelectionAdapter {
+        @Override
+        public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            return true;
+        }
+
+        @Override
+        public int getItemCount() {
+            return visibleChats.size();
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            ChatCell cell = new ChatCell(parent.getContext());
+            cell.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+            return new RecyclerListView.Holder(cell);
+        }
+
+        @Override
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            ((ChatCell) holder.itemView).setChat(visibleChats.get(position), position != visibleChats.size() - 1);
+        }
+    }
+
+    /**
+     * Row with the same geometry and colors as Telegram's DialogCell:
+     * 72dp height, round avatar on the left, bold name, gray single-line preview,
+     * time at the top right and a divider that starts under the text.
+     */
+    private static class ChatCell extends View {
+        private final AvatarDrawable avatarDrawable = new AvatarDrawable();
+        private final TextPaint namePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final TextPaint messagePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final TextPaint timePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final Paint dividerPaint = new Paint();
+        private String name = "";
+        private String message = "";
+        private String time = "";
+        private boolean divider;
+
+        ChatCell(Context context) {
+            super(context);
+            namePaint.setTypeface(AndroidUtilities.bold());
+            namePaint.setTextSize(AndroidUtilities.dp(17));
+            messagePaint.setTextSize(AndroidUtilities.dp(16));
+            timePaint.setTextSize(AndroidUtilities.dp(13));
+            dividerPaint.setStrokeWidth(1);
+        }
+
+        void setChat(SpherChat chat, boolean showDivider) {
+            name = chat.getDisplayTitle();
+            message = previewOf(chat);
+            if (message.isEmpty()) message = "Нет сообщений";
+            time = formatTime(parseTime(chat.lastMessageAt));
+            divider = showDivider;
+            long id;
+            try { id = Long.parseLong(chat.id); } catch (Exception e) { id = Math.abs((long) String.valueOf(chat.id).hashCode()); }
+            String first = name.isEmpty() ? "S" : name;
+            avatarDrawable.setInfo(id, first, null);
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), AndroidUtilities.dp(72) + (divider ? 1 : 0));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getMeasuredWidth();
+            namePaint.setColor(Theme.getColor(Theme.key_chats_name));
+            messagePaint.setColor(Theme.getColor(Theme.key_chats_message));
+            timePaint.setColor(Theme.getColor(Theme.key_chats_date));
+
+            int avatarLeft = AndroidUtilities.dp(10);
+            int avatarTop = AndroidUtilities.dp(9);
+            int avatarSize = AndroidUtilities.dp(54);
+            avatarDrawable.setBounds(avatarLeft, avatarTop, avatarLeft + avatarSize, avatarTop + avatarSize);
+            avatarDrawable.draw(canvas);
+
+            int textLeft = AndroidUtilities.dp(72);
+            int rightPad = AndroidUtilities.dp(15);
+            int timeWidth = (int) Math.ceil(timePaint.measureText(time));
+            canvas.drawText(time, w - rightPad - timeWidth, AndroidUtilities.dp(29), timePaint);
+
+            int nameWidth = Math.max(0, w - textLeft - rightPad - timeWidth - AndroidUtilities.dp(6));
+            CharSequence n = TextUtils.ellipsize(name, namePaint, nameWidth, TextUtils.TruncateAt.END);
+            canvas.drawText(n.toString(), textLeft, AndroidUtilities.dp(31), namePaint);
+
+            int messageWidth = Math.max(0, w - textLeft - rightPad);
+            CharSequence m = TextUtils.ellipsize(message, messagePaint, messageWidth, TextUtils.TruncateAt.END);
+            canvas.drawText(m.toString(), textLeft, AndroidUtilities.dp(55), messagePaint);
+
+            if (divider) {
+                dividerPaint.setColor(Theme.getColor(Theme.key_divider));
+                canvas.drawLine(textLeft, getMeasuredHeight() - 1, w, getMeasuredHeight() - 1, dividerPaint);
+            }
+        }
+    }
+
+    private static long parseTime(String value) {
+        if (value == null || value.isEmpty() || "null".equals(value)) return 0;
+        try {
+            String v = value.trim().replace('T', ' ');
+            int dot = v.indexOf('.');
+            if (dot > 0) v = v.substring(0, dot);
+            if (v.endsWith("Z")) v = v.substring(0, v.length() - 1);
+            SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+            parser.setTimeZone(TimeZone.getTimeZone("UTC"));
+            Date d = parser.parse(v.trim());
+            return d == null ? 0 : d.getTime();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String formatTime(long millis) {
+        if (millis <= 0) return "";
+        Calendar now = Calendar.getInstance();
+        Calendar then = Calendar.getInstance();
+        then.setTimeInMillis(millis);
+        long days = (stripTime(now) - stripTime(then)) / (24L * 60 * 60 * 1000);
+        Date date = new Date(millis);
+        if (days <= 0) return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(date);
+        if (days < 7) return new SimpleDateFormat("EEE", Locale.getDefault()).format(date);
+        if (now.get(Calendar.YEAR) == then.get(Calendar.YEAR)) return new SimpleDateFormat("d MMM", Locale.getDefault()).format(date);
+        return new SimpleDateFormat("dd.MM.yy", Locale.getDefault()).format(date);
+    }
+
+    private static long stripTime(Calendar c) {
+        Calendar x = (Calendar) c.clone();
+        x.set(Calendar.HOUR_OF_DAY, 0);
+        x.set(Calendar.MINUTE, 0);
+        x.set(Calendar.SECOND, 0);
+        x.set(Calendar.MILLISECOND, 0);
+        return x.getTimeInMillis();
+    }
+
+    // ------------------------------------------------------------------ conversation
+
+    private static int dp(float value) {
+        return AndroidUtilities.dp(value);
+    }
+
+    private static long avatarIdOf(String id) {
+        try { return Long.parseLong(id); } catch (Exception e) { return Math.abs((long) String.valueOf(id).hashCode()); }
+    }
+
+    private void createConversationView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setTitle(chatId == null ? "Spher" : chatTitle);
+        actionBar.setAllowOverlayTitle(false);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override public void onItemClick(int id) {
                 if (id == -1) finishFragment();
             }
         });
+        actionBar.addView(new ChatHeader(context, chatTitle, chatId), 0,
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 56, 0, 8, 0));
 
         content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         fragmentView = content;
 
-        if (chatId == null) buildChatList(context);
-        else buildConversation(context);
-        return fragmentView;
-    }
+        FrameLayout listFrame = new FrameLayout(context);
+        Drawable wallpaper = null;
+        try { wallpaper = Theme.getCachedWallpaper(); } catch (Throwable ignored) {}
+        if (wallpaper != null) listFrame.setBackground(wallpaper);
+        else listFrame.setBackgroundColor(Theme.getColor(Theme.key_chat_wallpaper));
 
-    private int color(int key, int fallback) {
-        try { return Theme.getColor(key); } catch (Exception ignored) { return fallback; }
-    }
+        messagesView = new RecyclerListView(context);
+        messagesLayoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false);
+        messagesLayoutManager.setStackFromEnd(true);
+        messagesView.setLayoutManager(messagesLayoutManager);
+        messagesView.setVerticalScrollBarEnabled(false);
+        messagesView.setPadding(0, dp(4), 0, dp(4));
+        messagesView.setClipToPadding(false);
+        messagesAdapter = new MessagesAdapter();
+        messagesView.setAdapter(messagesAdapter);
+        listFrame.addView(messagesView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-    private GradientDrawable rounded(int fill, int radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(AndroidUtilities.dp(radiusDp));
-        return d;
-    }
+        conversationEmptyView = new TextView(context);
+        conversationEmptyView.setGravity(Gravity.CENTER);
+        conversationEmptyView.setTextSize(15);
+        conversationEmptyView.setTextColor(Theme.getColor(Theme.key_chat_serviceText));
+        conversationEmptyView.setPadding(dp(14), dp(8), dp(14), dp(8));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Theme.getColor(Theme.key_chat_serviceBackground));
+        pill.setCornerRadius(dp(16));
+        conversationEmptyView.setBackground(pill);
+        conversationEmptyView.setText("Загружаем сообщения…");
+        listFrame.addView(conversationEmptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
+        content.addView(listFrame, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-    private TextView label(Context context, String text, int size, int textColor) {
-        TextView view = new TextView(context);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setTextColor(textColor);
-        return view;
-    }
+        View shadow = new View(context);
+        shadow.setBackgroundColor(Theme.getColor(Theme.key_divider));
+        content.addView(shadow, new LinearLayout.LayoutParams(-1, 1));
 
-    private void buildChatList(Context context) {
-        int primary = color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK);
-        int secondary = color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888);
-        int surface = color(Theme.key_windowBackgroundGray, 0xfff2f2f2);
-
-        LinearLayout searchWrap = new LinearLayout(context);
-        searchWrap.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(8));
-        searchInput = new EditText(context);
-        searchInput.setSingleLine(true);
-        searchInput.setTextSize(15);
-        searchInput.setHint("Поиск");
-        searchInput.setCompoundDrawablePadding(AndroidUtilities.dp(8));
-        searchInput.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), 0);
-        searchInput.setBackground(rounded(surface, 22));
-        searchWrap.addView(searchInput, new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(42)));
-        content.addView(searchWrap);
-
-        FrameLayout listArea = new FrameLayout(context);
-        ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
-        items = new LinearLayout(context);
-        items.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(items, new ScrollView.LayoutParams(-1, -2));
-        listArea.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
-
-        TextView compose = label(context, "+", 30, Color.WHITE);
-        compose.setGravity(Gravity.CENTER);
-        compose.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-        compose.setBackground(rounded(0xff3390ec, 30));
-        compose.setElevation(AndroidUtilities.dp(6));
-        FrameLayout.LayoutParams composeLp = new FrameLayout.LayoutParams(AndroidUtilities.dp(56), AndroidUtilities.dp(56), Gravity.RIGHT | Gravity.BOTTOM);
-        composeLp.setMargins(0, 0, AndroidUtilities.dp(18), AndroidUtilities.dp(18));
-        listArea.addView(compose, composeLp);
-        compose.setOnClickListener(v -> showNewChatInput(context));
-        content.addView(listArea, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-        LinearLayout bottom = new LinearLayout(context);
-        bottom.setGravity(Gravity.CENTER);
-        bottom.setBackgroundColor(color(Theme.key_windowBackgroundWhite, Color.WHITE));
-        bottom.setPadding(0, AndroidUtilities.dp(5), 0, AndroidUtilities.dp(5));
-        bottom.addView(navItem(context, "Чаты", true, () -> {}), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
-        bottom.addView(navItem(context, "Контакты", false, () -> Toast.makeText(context, "Контакты Spher подключим следующим этапом", Toast.LENGTH_SHORT).show()), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
-        bottom.addView(navItem(context, "Настройки", false, () -> presentFragment(new ThemeActivity(0), true)), new LinearLayout.LayoutParams(0, AndroidUtilities.dp(52), 1f));
-        content.addView(bottom);
-
-        searchInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { renderChats(s == null ? "" : s.toString()); }
-            @Override public void afterTextChanged(Editable e) {}
-        });
-        loadChats();
-    }
-
-    private View navItem(Context context, String title, boolean selected, Runnable action) {
-        LinearLayout item = new LinearLayout(context);
-        item.setOrientation(LinearLayout.VERTICAL);
-        item.setGravity(Gravity.CENTER);
-        TextView glyph = label(context, title.equals("Чаты") ? "▤" : title.equals("Контакты") ? "◉" : "⚙", 19,
-                selected ? 0xff3390ec : color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888));
-        TextView caption = label(context, title, 11,
-                selected ? 0xff3390ec : color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888));
-        item.addView(glyph);
-        item.addView(caption);
-        item.setOnClickListener(v -> action.run());
-        return item;
-    }
-
-    private void showNewChatInput(Context context) {
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.HORIZONTAL);
-        panel.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
-        EditText number = new EditText(context);
-        number.setSingleLine(true);
-        number.setTextSize(14);
-        number.setHint("Номер Spher: +222…");
-        panel.addView(number, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(48), 1f));
-        TextView go = label(context, "Начать", 14, Color.WHITE);
-        go.setGravity(Gravity.CENTER);
-        go.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), 0);
-        go.setBackground(rounded(0xff3390ec, 20));
-        panel.addView(go, new LinearLayout.LayoutParams(-2, AndroidUtilities.dp(42)));
-        content.addView(panel, 0);
-        go.setOnClickListener(v -> {
-            String peer = number.getText() == null ? "" : number.getText().toString().trim();
-            if (peer.isEmpty()) {
-                Toast.makeText(context, "Введи номер Spher", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            SpherApi.createDirectChat(sessionToken, peer, new SpherApi.ActionCallback() {
-                @Override public void onSuccess(String id) { presentFragment(new SpherChatsActivity(sessionToken, id, peer), true); }
-                @Override public void onError(String error) { Toast.makeText(context, error, Toast.LENGTH_LONG).show(); }
-            });
-        });
-    }
+        panel.setGravity(Gravity.BOTTOM);
+        panel.setBackgroundColor(Theme.getColor(Theme.key_chat_messagePanelBackground));
 
-    private void loadChats() {
-        if (loading || items == null) return;
-        loading = true;
-        items.removeAllViews();
-        addInfo("Загружаем чаты…");
-        SpherApi.getChats(sessionToken, new SpherApi.ChatsCallback() {
-            @Override public void onSuccess(List<SpherChat> chats) {
-                loading = false;
-                if (items == null) return;
-                cachedChats.clear();
-                cachedChats.addAll(chats);
-                renderChats(searchInput == null || searchInput.getText() == null ? "" : searchInput.getText().toString());
-            }
-            @Override public void onError(String error) {
-                loading = false;
-                if (items != null) { items.removeAllViews(); addInfo(error == null ? "Не удалось загрузить чаты" : error); }
-            }
-        });
-    }
-
-    private void renderChats(String query) {
-        if (items == null || getParentActivity() == null) return;
-        items.removeAllViews();
-        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        int primary = color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK);
-        int secondary = color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888);
-        int divider = color(Theme.key_divider, 0xffdddddd);
-        int shown = 0;
-        for (SpherChat chat : cachedChats) {
-            String title = chat.getDisplayTitle();
-            String preview = chat.lastMessage == null || "null".equals(chat.lastMessage) ? "Нет сообщений" : chat.lastMessage;
-            if (!q.isEmpty() && !title.toLowerCase(Locale.ROOT).contains(q) && !preview.toLowerCase(Locale.ROOT).contains(q)) continue;
-            shown++;
-            LinearLayout row = new LinearLayout(getParentActivity());
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(14), AndroidUtilities.dp(9));
-            TextView avatar = label(getParentActivity(), initials(title), 18, Color.WHITE);
-            avatar.setGravity(Gravity.CENTER);
-            avatar.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            avatar.setBackground(rounded(avatarColor(title), 28));
-            row.addView(avatar, new LinearLayout.LayoutParams(AndroidUtilities.dp(52), AndroidUtilities.dp(52)));
-
-            LinearLayout textCol = new LinearLayout(getParentActivity());
-            textCol.setOrientation(LinearLayout.VERTICAL);
-            textCol.setPadding(AndroidUtilities.dp(12), 0, 0, 0);
-            TextView name = label(getParentActivity(), title, 16, primary);
-            name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            TextView last = label(getParentActivity(), preview, 14, secondary);
-            last.setMaxLines(1);
-            last.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            textCol.addView(name);
-            LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(-1, -2);
-            previewLp.topMargin = AndroidUtilities.dp(4);
-            textCol.addView(last, previewLp);
-            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
-            row.setBackground(Theme.createSelectorDrawable(color(Theme.key_listSelector, 0x11000000), 0));
-            items.addView(row, new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(72)));
-            View line = new View(getParentActivity());
-            line.setBackgroundColor(divider);
-            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(0.5f));
-            lineLp.leftMargin = AndroidUtilities.dp(78);
-            items.addView(line, lineLp);
-            row.setOnClickListener(v -> presentFragment(new SpherChatsActivity(sessionToken, chat.id, title), true));
-        }
-        if (shown == 0) addInfo(q.isEmpty() ? "Пока нет чатов. Нажми +, чтобы начать диалог." : "Ничего не найдено.");
-    }
-
-    private String initials(String title) {
-        if (title == null || title.trim().isEmpty()) return "S";
-        String[] words = title.trim().split("\\s+");
-        return words.length > 1 ? (words[0].substring(0, 1) + words[1].substring(0, 1)).toUpperCase(Locale.ROOT)
-                : title.substring(0, 1).toUpperCase(Locale.ROOT);
-    }
-
-    private int avatarColor(String value) {
-        int[] colors = {0xff3390ec, 0xffe17076, 0xff50a88b, 0xffa875d1, 0xffd69b43, 0xff4c9eae};
-        return colors[Math.abs(value == null ? 0 : value.hashCode()) % colors.length];
-    }
-
-    private void buildConversation(Context context) {
-        ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
-        items = new LinearLayout(context);
-        items.setOrientation(LinearLayout.VERTICAL);
-        items.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(10), AndroidUtilities.dp(12), AndroidUtilities.dp(10));
-        scroll.addView(items);
-        content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-
-        LinearLayout composer = new LinearLayout(context);
-        composer.setOrientation(LinearLayout.HORIZONTAL);
-        composer.setGravity(Gravity.CENTER_VERTICAL);
-        composer.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
         messageInput = new EditText(context);
         messageInput.setHint("Сообщение");
-        messageInput.setTextSize(15);
-        messageInput.setMinLines(1);
-        messageInput.setMaxLines(4);
-        messageInput.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(8), AndroidUtilities.dp(14), AndroidUtilities.dp(8));
-        messageInput.setBackground(rounded(color(Theme.key_windowBackgroundGray, 0xffeeeeee), 22));
-        composer.addView(messageInput, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView send = label(context, "➤", 22, Color.WHITE);
-        send.setGravity(Gravity.CENTER);
-        send.setBackground(rounded(0xff3390ec, 24));
-        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(AndroidUtilities.dp(46), AndroidUtilities.dp(46));
-        sendLp.leftMargin = AndroidUtilities.dp(8);
-        composer.addView(send, sendLp);
-        content.addView(composer);
-        send.setOnClickListener(v -> sendCurrentMessage(context));
-        loadMessages();
+        messageInput.setTextSize(18);
+        messageInput.setTextColor(Theme.getColor(Theme.key_chat_messagePanelText));
+        messageInput.setHintTextColor(Theme.getColor(Theme.key_chat_messagePanelHint));
+        messageInput.setBackground(null);
+        messageInput.setGravity(Gravity.CENTER_VERTICAL);
+        messageInput.setMaxLines(6);
+        messageInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        messageInput.setPadding(dp(16), dp(12), dp(8), dp(12));
+        panel.addView(messageInput, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        sendButton = new ImageView(context);
+        sendButton.setScaleType(ImageView.ScaleType.CENTER);
+        sendButton.setImageResource(R.drawable.send_plane_26);
+        sendButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_messagePanelSend), PorterDuff.Mode.MULTIPLY));
+        sendButton.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 1, dp(20)));
+        sendButton.setVisibility(View.INVISIBLE);
+        sendButton.setOnClickListener(v -> sendCurrentMessage(context));
+        panel.addView(sendButton, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        content.addView(panel, new LinearLayout.LayoutParams(-1, -2));
+
+        messageInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                sendButton.setVisibility(s != null && s.toString().trim().length() > 0 ? View.VISIBLE : View.INVISIBLE);
+            }
+            @Override public void afterTextChanged(Editable e) {}
+        });
+
+        loadMessages(true);
     }
 
-    private void loadMessages() {
+    private void loadMessages(boolean forceScroll) {
         SpherApi.getMessages(sessionToken, chatId, new SpherApi.MessagesCallback() {
-            @Override public void onSuccess(List<SpherMessage> messages) {
-                if (items == null) return;
-                items.removeAllViews();
-                if (messages.isEmpty()) addInfo("Начни переписку — отправь первое сообщение.");
-                for (SpherMessage message : messages) {
-                    TextView bubble = label(getParentActivity(), message.text, 16,
-                            color(Theme.key_windowBackgroundWhiteBlackText, Color.BLACK));
-                    bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(9), AndroidUtilities.dp(13), AndroidUtilities.dp(9));
-                    bubble.setMaxWidth(AndroidUtilities.dp(300));
-                    bubble.setBackground(rounded(color(Theme.key_chat_inBubble, color(Theme.key_windowBackgroundGray, 0xffeeeeee)), 17));
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                    lp.gravity = Gravity.LEFT;
-                    lp.bottomMargin = AndroidUtilities.dp(7);
-                    items.addView(bubble, lp);
+            @Override
+            public void onSuccess(List<SpherMessage> messages) {
+                if (messagesAdapter == null) return;
+                String key = messages.size() + ":" + (messages.isEmpty() ? "" : messages.get(messages.size() - 1).id);
+                if (!forceScroll && key.equals(lastMessageKey)) return;
+                boolean wasAtBottom = rows.isEmpty() || messagesLayoutManager.findLastVisibleItemPosition() >= rows.size() - 2;
+                lastMessageKey = key;
+                rebuildRows(messages);
+                messagesAdapter.notifyDataSetChanged();
+                if (rows.isEmpty()) {
+                    conversationEmptyView.setText("Здесь пока нет сообщений.\nНапишите первым!");
+                    conversationEmptyView.setVisibility(View.VISIBLE);
+                } else {
+                    conversationEmptyView.setVisibility(View.GONE);
+                    if (firstMessagesLoad || forceScroll || wasAtBottom) messagesView.scrollToPosition(rows.size() - 1);
                 }
+                firstMessagesLoad = false;
             }
-            @Override public void onError(String error) {
-                if (items != null) { items.removeAllViews(); addInfo(error == null ? "Не удалось загрузить сообщения" : error); }
+
+            @Override
+            public void onError(String error) {
+                if (messagesAdapter == null || !rows.isEmpty()) return;
+                conversationEmptyView.setText(error == null || error.isEmpty() ? "Не удалось загрузить сообщения" : error);
+                conversationEmptyView.setVisibility(View.VISIBLE);
             }
         });
+    }
+
+    private void rebuildRows(List<SpherMessage> messages) {
+        rows.clear();
+        long lastDay = -1;
+        for (int i = 0; i < messages.size(); i++) {
+            SpherMessage m = messages.get(i);
+            long t = parseTime(m.createdAt);
+            Calendar c = Calendar.getInstance();
+            c.setTimeInMillis(t);
+            long day = stripTime(c);
+            if (day != lastDay) {
+                rows.add(formatDate(t, c));
+                lastDay = day;
+            }
+            boolean prevSame = false, nextSame = false;
+            if (i > 0) {
+                SpherMessage prev = messages.get(i - 1);
+                prevSame = prev.mine == m.mine && String.valueOf(prev.senderId).equals(String.valueOf(m.senderId)) && sameDay(prev, day);
+            }
+            if (i < messages.size() - 1) {
+                SpherMessage next = messages.get(i + 1);
+                nextSame = next.mine == m.mine && String.valueOf(next.senderId).equals(String.valueOf(m.senderId)) && sameDay(next, day);
+            }
+            rows.add(new MessageRow(m, prevSame, nextSame, t > 0 ? new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(t)) : ""));
+        }
+    }
+
+    private static boolean sameDay(SpherMessage m, long day) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(parseTime(m.createdAt));
+        return stripTime(c) == day;
+    }
+
+    private static String formatDate(long millis, Calendar then) {
+        if (millis <= 0) return "";
+        Calendar now = Calendar.getInstance();
+        String pattern = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) ? "d MMMM" : "d MMMM yyyy";
+        return new SimpleDateFormat(pattern, Locale.getDefault()).format(new Date(millis));
     }
 
     private void sendCurrentMessage(Context context) {
+        if (sending) return;
         String text = messageInput == null || messageInput.getText() == null ? "" : messageInput.getText().toString().trim();
         if (text.isEmpty()) return;
-        messageInput.setEnabled(false);
+        sending = true;
         SpherApi.sendMessage(sessionToken, chatId, text, new SpherApi.ActionCallback() {
             @Override public void onSuccess(String ignored) {
+                sending = false;
                 if (messageInput == null) return;
                 messageInput.setText("");
-                messageInput.setEnabled(true);
-                loadMessages();
+                loadMessages(true);
             }
             @Override public void onError(String error) {
-                if (messageInput != null) messageInput.setEnabled(true);
+                sending = false;
                 Toast.makeText(context, error == null ? "Не удалось отправить сообщение" : error, Toast.LENGTH_LONG).show();
             }
         });
     }
 
-    private void addInfo(String text) {
-        if (items == null || getParentActivity() == null) return;
-        TextView label = label(getParentActivity(), text, 14,
-                color(Theme.key_windowBackgroundWhiteGrayText, 0xff888888));
-        label.setGravity(Gravity.CENTER);
-        label.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(28), AndroidUtilities.dp(20), AndroidUtilities.dp(28));
-        items.addView(label, new LinearLayout.LayoutParams(-1, -2));
+    private static class MessageRow {
+        final SpherMessage message;
+        final boolean prevSame;
+        final boolean nextSame;
+        final String time;
+
+        MessageRow(SpherMessage message, boolean prevSame, boolean nextSame, String time) {
+            this.message = message;
+            this.prevSame = prevSame;
+            this.nextSame = nextSame;
+            this.time = time;
+        }
+    }
+
+    private class MessagesAdapter extends RecyclerListView.SelectionAdapter {
+        @Override
+        public boolean isEnabled(RecyclerView.ViewHolder holder) {
+            return false;
+        }
+
+        @Override
+        public int getItemCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position) instanceof MessageRow ? 0 : 1;
+        }
+
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
+            View view = viewType == 0 ? new MessageCell(parent.getContext()) : new DateCell(parent.getContext());
+            view.setLayoutParams(new RecyclerView.LayoutParams(RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT));
+            return new RecyclerListView.Holder(view);
+        }
+
+        @Override
+        public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
+            Object row = rows.get(position);
+            if (row instanceof MessageRow) ((MessageCell) holder.itemView).setRow((MessageRow) row);
+            else ((DateCell) holder.itemView).setText((String) row);
+        }
+    }
+
+    /** Chat header: round avatar + bold title, laid out like Telegram's chat action bar. */
+    private static class ChatHeader extends FrameLayout {
+        ChatHeader(Context context, String title, String id) {
+            super(context);
+            final AvatarDrawable avatarDrawable = new AvatarDrawable();
+            avatarDrawable.setInfo(avatarIdOf(id), title == null || title.isEmpty() ? "S" : title, null);
+            View avatar = new View(context) {
+                @Override
+                protected void onDraw(Canvas canvas) {
+                    avatarDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());
+                    avatarDrawable.draw(canvas);
+                }
+            };
+            addView(avatar, LayoutHelper.createFrame(42, 42, Gravity.LEFT | Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
+
+            TextView titleView = new TextView(context);
+            titleView.setText(title);
+            titleView.setTypeface(AndroidUtilities.bold());
+            titleView.setTextSize(17);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
+            titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultTitle));
+            addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 52, 0, 8, 0));
+        }
+    }
+
+    /** Date separator pill ("5 декабря"), same look as Telegram's service message. */
+    private static class DateCell extends View {
+        private final TextPaint textPaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private String text = "";
+
+        DateCell(Context context) {
+            super(context);
+            textPaint.setTypeface(AndroidUtilities.bold());
+            textPaint.setTextSize(dp(15));
+        }
+
+        void setText(String value) {
+            text = value == null ? "" : value;
+            requestLayout();
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(38));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            textPaint.setColor(Theme.getColor(Theme.key_chat_serviceText));
+            pillPaint.setColor(Theme.getColor(Theme.key_chat_serviceBackground));
+            float textWidth = textPaint.measureText(text);
+            float w = textWidth + dp(24);
+            float h = dp(26);
+            float left = (getMeasuredWidth() - w) / 2f;
+            float top = (getMeasuredHeight() - h) / 2f;
+            rect.set(left, top, left + w, top + h);
+            canvas.drawRoundRect(rect, h / 2f, h / 2f, pillPaint);
+            canvas.drawText(text, left + dp(12), top + dp(18), textPaint);
+        }
+    }
+
+    /**
+     * Message bubble with Telegram geometry: 17dp corners, small corner on the sender side,
+     * grouping of consecutive messages, text and time inside the bubble.
+     */
+    private static class MessageCell extends View {
+        private final TextPaint textPaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final TextPaint timePaint = new TextPaint(TextPaint.ANTI_ALIAS_FLAG);
+        private final Paint bubblePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF rect = new RectF();
+        private StaticLayout layout;
+        private String time = "";
+        private String text = "";
+        private boolean mine;
+        private boolean prevSame;
+        private boolean timeOnNewLine;
+        private int bubbleWidth;
+        private int bubbleHeight;
+        private int topGap;
+
+        MessageCell(Context context) {
+            super(context);
+        }
+
+        void setRow(MessageRow row) {
+            text = row.message.text == null ? "" : row.message.text;
+            time = row.time;
+            mine = row.message.mine;
+            prevSame = row.prevSame;
+            topGap = dp(row.prevSame ? 2 : 6);
+            requestLayout();
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            textPaint.setTextSize(dp(16));
+            timePaint.setTextSize(dp(12));
+            int maxText = (int) (width * 0.78f) - dp(22);
+            if (maxText < dp(40)) maxText = dp(40);
+            layout = StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, maxText)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setIncludePad(false)
+                    .build();
+            int textW = 0;
+            for (int i = 0; i < layout.getLineCount(); i++) {
+                textW = Math.max(textW, (int) Math.ceil(layout.getLineWidth(i)));
+            }
+            int timeW = (int) Math.ceil(timePaint.measureText(time));
+            int lastW = (int) Math.ceil(layout.getLineWidth(layout.getLineCount() - 1));
+            int timeBlock = timeW + dp(8);
+            int innerW, innerH;
+            if (lastW + timeBlock <= maxText) {
+                timeOnNewLine = false;
+                innerW = Math.max(textW, lastW + timeBlock);
+                innerH = layout.getHeight();
+            } else {
+                timeOnNewLine = true;
+                innerW = Math.max(textW, timeW);
+                innerH = layout.getHeight() + dp(13);
+            }
+            bubbleWidth = innerW + dp(22);
+            bubbleHeight = innerH + dp(14);
+            setMeasuredDimension(width, bubbleHeight + topGap + dp(2));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (layout == null) return;
+            int left = mine ? getMeasuredWidth() - dp(8) - bubbleWidth : dp(8);
+            int top = topGap;
+            float big = dp(17);
+            float small = dp(6);
+            float tl = big, tr = big, br = big, bl = big;
+            if (mine) {
+                tr = prevSame ? small : big;
+                br = small;
+            } else {
+                tl = prevSame ? small : big;
+                bl = small;
+            }
+            bubblePaint.setColor(Theme.getColor(mine ? Theme.key_chat_outBubble : Theme.key_chat_inBubble));
+            rect.set(left, top, left + bubbleWidth, top + bubbleHeight);
+            path.reset();
+            path.addRoundRect(rect, new float[]{tl, tl, tr, tr, br, br, bl, bl}, Path.Direction.CW);
+            canvas.drawPath(path, bubblePaint);
+
+            textPaint.setColor(Theme.getColor(mine ? Theme.key_chat_messageTextOut : Theme.key_chat_messageTextIn));
+            timePaint.setColor(Theme.getColor(mine ? Theme.key_chat_outTimeText : Theme.key_chat_inTimeText));
+            canvas.save();
+            canvas.translate(left + dp(11), top + dp(7));
+            layout.draw(canvas);
+            canvas.restore();
+
+            float timeW = timePaint.measureText(time);
+            canvas.drawText(time, left + bubbleWidth - dp(11) - timeW, top + bubbleHeight - dp(8), timePaint);
+        }
     }
 }
