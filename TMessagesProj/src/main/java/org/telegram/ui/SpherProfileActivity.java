@@ -144,9 +144,12 @@ public class SpherProfileActivity extends BaseFragment {
                 String name = profile.optString("display_name", "Spher User");
                 String username = profile.optString("username", "");
                 String number = profile.optString("spher_number", "");
-                nameView.setText(name == null || name.trim().isEmpty() ? "Spher User" : name);
-                usernameView.setText(username == null || username.isEmpty() ? "Username не задан" : "@" + username.replaceFirst("^@", ""));
-                numberView.setText("Номер Spher: " + (number == null || number.isEmpty() ? "не найден" : number));
+                if (name == null || name.trim().isEmpty() || "null".equalsIgnoreCase(name)) name = "Spher User";
+                if (username == null || "null".equalsIgnoreCase(username)) username = "";
+                if (number == null || "null".equalsIgnoreCase(number)) number = "";
+                nameView.setText(name);
+                usernameView.setText(username.isEmpty() ? "Username не задан" : "@" + username.replaceFirst("^@", ""));
+                numberView.setText("Номер Spher: " + (number.isEmpty() ? "не найден" : number));
                 nameInput.setText(name);
                 bioInput.setText(profile.optString("bio", ""));
                 usernameInput.setText(username == null ? "" : username);
