@@ -1001,6 +1001,27 @@ public class ChannelCreateActivity extends BaseFragment implements NotificationC
         AndroidUtilities.hideKeyboard(descriptionTextView);
     }
 
+    private void createSpherChannel() {
+        final String title = nameTextView == null || nameTextView.getText() == null ? "" : nameTextView.getText().toString().trim();
+        SpherApi.createMultiUserChat(SpherApi.getSavedSessionToken(), "/api/chats/channel", title, new ArrayList<>(), new SpherApi.ActionCallback() {
+            @Override
+            public void onSuccess(String id) {
+                donePressed = false;
+                updateDoneProgress(false);
+                presentFragment(new SpherChatsActivity(SpherApi.getSavedSessionToken(), id, title), true);
+            }
+
+            @Override
+            public void onError(String error) {
+                donePressed = false;
+                updateDoneProgress(false);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), error == null ? "Не удалось создать канал Spher" : error, android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
     @Override
     public void onUploadProgressChanged(float progress) {
         if (avatarProgressView == null) {
