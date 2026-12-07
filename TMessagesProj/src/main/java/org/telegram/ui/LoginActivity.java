@@ -1994,7 +1994,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             addView(subtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             TextView instruction = new TextView(context);
-            instruction.setText("Введи свой номер Spher.\nНапример: +222000001. Код придёт в @SpherAuthBot.");
+            instruction.setText("Введи свой номер Spher.\nНапример: +222 000 000 001. Код придёт в @SpherAuthBot.");
             instruction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             instruction.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             instruction.setLineSpacing(AndroidUtilities.dp(4), 1f);
@@ -2004,7 +2004,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             phoneInput = new EditText(context);
             phoneInput.setSingleLine(true);
             phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
-            phoneInput.setHint("+222000001");
+            phoneInput.setHint("+222 000 000 001");
             phoneInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
             phoneInput.setGravity(Gravity.CENTER);
             phoneInput.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -2062,8 +2062,9 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
         private void requestCode() {
             if (requestRunning) return;
             String phone = phoneInput.getText() == null ? "" : phoneInput.getText().toString().trim();
-            if (phone.length() < 10) {
-                messageView.setText("Введи номер Spher в формате +222000001");
+            String compactPhone = phone.replaceAll("[\\s()-]", "");
+            if (!compactPhone.matches("\\+?222(\\d{6}|\\d{9})")) {
+                messageView.setText("Введи номер Spher в формате +222 000 000 001");
                 return;
             }
             requestRunning = true;
