@@ -697,6 +697,38 @@ public class GroupCreateFinalActivity extends BaseFragment implements Notificati
         return fragmentView;
     }
 
+    private void createSpherGroup() {
+        ArrayList<String> memberNumbers = new ArrayList<>();
+        if (selectedContacts != null) {
+            for (Long id : selectedContacts) {
+                if (id == null) continue;
+                TLRPC.User member = getMessagesController().getUser(id);
+                if (member != null && member.phone != null && member.phone.startsWith("222")) {
+                    memberNumbers.add("+" + member.phone);
+                }
+            }
+        }
+        final String title = editText == null || editText.getText() == null ? "" : editText.getText().toString().trim();
+        SpherApi.createMultiUserChat(SpherApi.getSavedSessionToken(), "/api/chats/group", title, memberNumbers, new SpherApi.ActionCallback() {
+            @Override
+            public void onSuccess(String id) {
+                donePressed = false;
+                showEditDoneProgress(false);
+                presentFragment(new SpherChatsActivity(SpherApi.getSavedSessionToken(), id, title), true);
+            }
+
+            @Override
+            public void onError(String error) {
+                donePressed = false;
+                showEditDoneProgress(false);
+                if (editText != null) editText.setEnabled(true);
+                if (getParentActivity() != null) {
+                    android.widget.Toast.makeText(getParentActivity(), error == null ? "Не удалось создать группу Spher" : error, android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
     @Override
     public void onUploadProgressChanged(float progress) {
         if (avatarProgressView == null) {
