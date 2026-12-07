@@ -231,7 +231,9 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                         user.contact = true;
                         final TLRPC.TL_textWithEntities note = noteField.getTextWithEntities();
                         getMessagesController().putUser(user, false);
-                        getContactsController().addContact(user, note, needAddException && checkShare);
+                        if (!SpherApi.hasSession()) {
+                            getContactsController().addContact(user, note, needAddException && checkShare);
+                        }
                         SharedPreferences preferences = MessagesController.getNotificationsSettings(currentAccount);
                         preferences.edit().putInt("dialog_bar_vis3" + user_id, 3).commit();
                         getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
