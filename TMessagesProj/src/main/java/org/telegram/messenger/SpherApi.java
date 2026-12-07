@@ -287,6 +287,44 @@ public class SpherApi {
         });
     }
 
+    public static void createMultiUserChat(String token, String endpoint, String title,
+                                           java.util.List<String> memberNumbers,
+                                           ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("title", title == null ? "" : title.trim());
+                org.json.JSONArray members = new org.json.JSONArray();
+                if (memberNumbers != null) {
+                    for (String number : memberNumbers) members.put(number);
+                }
+                payload.put("member_spher_numbers", members);
+                JSONObject result = authenticatedRequest(endpoint, "POST", token, payload);
+                String id = result.optString("chat_id", "");
+                if (id.isEmpty()) throw new Exception("Сервер не вернул ID чата Spher");
+                mainHandler.post(() -> callback.onSuccess(id));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось создать чат Spher" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void addSpherContact(String token, String number, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("spher_number", number == null ? "" : number.trim());
+                JSONObject result = authenticatedRequest("/api/contacts", "POST", token, payload);
+                String saved = result.optString("spher_number", number == null ? "" : number);
+                mainHandler.post(() -> callback.onSuccess(saved));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить контакт Spher" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void getMessages(String token, String chatId, MessagesCallback callback) {
         executor.execute(() -> {
             try {
