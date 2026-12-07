@@ -542,7 +542,7 @@ public class SpherApi {
                 if (array != null) {
                     for (int i = 0; i < array.length(); i++) {
                         JSONObject gift = array.getJSONObject(i);
-                        if (value.length() > 0) value.append("\\n");
+                        if (value.length() > 0) value.append("\n");
                         value.append(gift.optString("id", "")).append("|")
                                 .append(gift.optString("name", "")).append("|")
                                 .append(gift.optLong("price_stars", 0));
