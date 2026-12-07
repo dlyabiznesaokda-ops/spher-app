@@ -878,7 +878,7 @@ app.get('/api/profile', async (req, res) => {
 });
 
 app.put('/api/profile', async (req, res) => {
-    const displayName = String(req.body?.display_name || '').trim().replace(/\\s+/g, ' ').slice(0, 120);
+    const displayName = String(req.body?.display_name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
     const hasBio = Object.prototype.hasOwnProperty.call(req.body || {}, 'bio');
     const bio = hasBio ? String(req.body.bio || '').trim().slice(0, 500) : null;
     if (!displayName) return res.status(400).json({ error: 'Имя не может быть пустым' });
