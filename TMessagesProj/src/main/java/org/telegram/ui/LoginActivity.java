@@ -1994,7 +1994,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             addView(subtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             TextView instruction = new TextView(context);
-            instruction.setText("Введи номер телефона в международном формате.\nМы отправим код подтверждения.");
+            instruction.setText("Введи свой номер Spher.\nНапример: +222000001. Код придёт в @SpherAuthBot.");
             instruction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             instruction.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             instruction.setLineSpacing(AndroidUtilities.dp(4), 1f);
@@ -2004,7 +2004,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             phoneInput = new EditText(context);
             phoneInput.setSingleLine(true);
             phoneInput.setInputType(InputType.TYPE_CLASS_PHONE);
-            phoneInput.setHint("+79001234567");
+            phoneInput.setHint("+222000001");
             phoneInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
             phoneInput.setGravity(Gravity.CENTER);
             phoneInput.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -2063,7 +2063,7 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             if (requestRunning) return;
             String phone = phoneInput.getText() == null ? "" : phoneInput.getText().toString().trim();
             if (phone.length() < 10) {
-                messageView.setText("Введи номер телефона в международном формате, например +79001234567");
+                messageView.setText("Введи номер Spher в формате +222000001");
                 return;
             }
             requestRunning = true;
