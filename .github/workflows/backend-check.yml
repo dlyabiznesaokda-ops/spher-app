@@ -1,7 +1,7 @@
 name: Spher backend syntax check
 on:
   push:
-    branches: [main]
+    branches: [main, spher-native-ui-migration]
   pull_request:
     branches: [main]
 jobs:
