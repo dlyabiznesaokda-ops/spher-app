@@ -14,6 +14,11 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             INDEX idx_spher_chat_created (created_at)
         )
     `);
+    const [descriptionColumn] = await pool.query("SHOW COLUMNS FROM spher_chats LIKE 'description'");
+    if (!descriptionColumn.length) {
+        await pool.query('ALTER TABLE spher_chats ADD COLUMN description TEXT NULL');
+    }
+
     await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chat_members (
             chat_id BIGINT NOT NULL,
@@ -238,6 +243,55 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
 
     app.post('/api/chats/group', (req, res) => createMultiUserChat(req, res, 'group'));
     app.post('/api/chats/channel', (req, res) => createMultiUserChat(req, res, 'channel'));
+
+    app.get('/api/chats/:chatId/settings', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            const [items] = await pool.query(
+                `SELECT c.id, c.chat_type, c.title, c.description, c.created_by,
+                        m.role, (SELECT COUNT(*) FROM spher_chat_members all_members WHERE all_members.chat_id = c.id) AS member_count
+                 FROM spher_chats c
+                 JOIN spher_chat_members m ON m.chat_id = c.id AND m.user_id = ?
+                 WHERE c.id = ? LIMIT 1`,
+                [user.user_id, chatId]
+            );
+            if (!items.length) return res.status(404).json({ error: 'Чат не найден или нет доступа' });
+            res.json({ success: true, ...items[0], can_manage: ['owner', 'admin'].includes(items[0].role) });
+        } catch (error) {
+            console.error('Spher chat settings load error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить настройки чата' });
+        }
+    });
+
+    app.put('/api/chats/:chatId/settings', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(404).json({ error: 'Чат не найден или нет доступа' });
+            if (!['owner', 'admin'].includes(membership.role)) return res.status(403).json({ error: 'Изменять настройки могут только владелец и администраторы' });
+            const [chats] = await pool.query('SELECT chat_type, title, description FROM spher_chats WHERE id = ? LIMIT 1', [chatId]);
+            if (!chats.length) return res.status(404).json({ error: 'Чат не найден' });
+            if (chats[0].chat_type === 'direct') return res.status(400).json({ error: 'У личного чата нет настроек группы или канала' });
+            const title = Object.prototype.hasOwnProperty.call(req.body || {}, 'title')
+                ? String(req.body.title || '').trim().slice(0, 160)
+                : chats[0].title;
+            const description = Object.prototype.hasOwnProperty.call(req.body || {}, 'description')
+                ? String(req.body.description || '').trim().slice(0, 1000)
+                : (chats[0].description || '');
+            if (!title) return res.status(400).json({ error: 'Название не может быть пустым' });
+            await pool.query('UPDATE spher_chats SET title = ?, description = ? WHERE id = ?', [title, description || null, chatId]);
+            res.json({ success: true, chat_id: chatId, chat_type: chats[0].chat_type, title, description });
+        } catch (error) {
+            console.error('Spher chat settings update error:', error);
+            res.status(500).json({ error: 'Не удалось сохранить настройки чата' });
+        }
+    });
 
     app.get('/api/users/search', async (req, res) => {
         try {
