@@ -447,7 +447,10 @@ async function pollSpherBot() {
 // Start the database first, then the bot long-polling loop.
 initDb()
     .then(() => pollSpherBot())
-    .catch(error => console.error('Spher startup failed:', error));
+    .catch(error => {
+        console.error('Spher startup failed:', error);
+        process.exit(1);
+    });
 
 // Lightweight operational check; verifies MySQL without exposing credentials.
 app.get('/api/health', async (req, res) => {
