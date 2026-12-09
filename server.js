@@ -87,6 +87,8 @@ async function initDb() {
         if (!existingColumns.has('display_name')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN display_name VARCHAR(120) NULL');
         if (!existingColumns.has('username')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN username VARCHAR(32) NULL UNIQUE');
         if (!existingColumns.has('bio')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN bio TEXT NULL');
+        // Keep future accounts at zero until the one-time signup bonus is recorded.
+        await pool.query('ALTER TABLE spher_accounts MODIFY stars_balance BIGINT NOT NULL DEFAULT 0');
         try { await pool.query('ALTER TABLE spher_accounts MODIFY telegram_user_id BIGINT NULL'); } catch (e) {}
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000000001`);
         // New public Spher IDs use +222 followed by nine digits. Keep existing IDs valid.
