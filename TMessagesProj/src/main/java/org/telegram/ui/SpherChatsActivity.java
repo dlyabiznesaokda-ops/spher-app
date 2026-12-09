@@ -226,7 +226,7 @@ public class SpherChatsActivity extends BaseFragment {
         chatsTab.setTextSize(14);
         chatsTab.setTypeface(AndroidUtilities.bold());
         chatsTab.setGravity(Gravity.CENTER);
-        chatsTab.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+        chatsTab.setTextColor(0xff3390ec);
         bottomTabs.addView(chatsTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
         TextView profileTab = new TextView(context);
         profileTab.setText("Профиль");
