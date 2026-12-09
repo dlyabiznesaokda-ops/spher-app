@@ -29,7 +29,10 @@ async function initDb() {
             });
         }
 
-        console.log("Connected to Aiven MySQL database!");
+        // Verify credentials, network access and the selected database before
+        // creating any tables. Do not report a successful connection prematurely.
+        await pool.query('SELECT 1');
+        console.log("Connected to Spher MySQL database!");
 
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_users (
@@ -62,6 +65,7 @@ async function initDb() {
                 telegram_username VARCHAR(64) NULL,
                 stars_balance BIGINT NOT NULL DEFAULT 1500,
                 premium_until DATETIME NULL,
+                account_role VARCHAR(20) NOT NULL DEFAULT 'user',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) AUTO_INCREMENT = 888000001;
         `);
@@ -69,11 +73,23 @@ async function initDb() {
         const existingColumns = new Set(accountColumns.map(column => column.COLUMN_NAME));
         if (!existingColumns.has('spher_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN spher_number BIGINT NULL UNIQUE');
         if (!existingColumns.has('admin_number')) await pool.query('ALTER TABLE spher_accounts ADD COLUMN admin_number BIGINT NULL UNIQUE');
+        if (!existingColumns.has('account_role')) await pool.query("ALTER TABLE spher_accounts ADD COLUMN account_role VARCHAR(20) NOT NULL DEFAULT 'user'");
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 222000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_number_allocator (id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY) AUTO_INCREMENT = 888000001`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_ownership (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, user_id BIGINT NOT NULL, drop_id BIGINT NULL, issued_by VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_nft_owner(user_id))`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, action VARCHAR(80) NOT NULL, target_user_id BIGINT NULL, details JSON NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS spher_stars_ledger (
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                user_id BIGINT NOT NULL,
+                amount BIGINT NOT NULL,
+                reason VARCHAR(80) NOT NULL,
+                event_key VARCHAR(160) NOT NULL UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_spher_stars_user (user_id, id)
+            )
+        `);
         // Backfill public +222 numbers for existing accounts without changing internal primary keys.
         const [unassigned] = await pool.query('SELECT user_id FROM spher_accounts WHERE spher_number IS NULL ORDER BY user_id');
         for (const account of unassigned) {
@@ -109,6 +125,11 @@ async function initDb() {
         await installSpherChatApi(app, pool, hashSecret);
     } catch (err) {
         console.error("Database initialization error:", err);
+        if (pool) {
+            try { await pool.end(); } catch (_) {}
+            pool = null;
+        }
+        throw err;
     }
 }
 // Database initialization and bot polling are started after all auth helpers are defined.
@@ -207,13 +228,25 @@ initDb()
     .then(() => pollSpherBot())
     .catch(error => console.error('Spher startup failed:', error));
 
-// Lightweight operational check; never exposes credentials.
-app.get('/api/health', (req, res) => {
-    res.json({
-        status: 'ok',
-        botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
-        botPollingStarted: telegramPollingStarted
-    });
+// Lightweight operational check; verifies the database without exposing credentials.
+app.get('/api/health', async (req, res) => {
+    try {
+        if (!pool) throw new Error('Database pool is not initialized');
+        await pool.query('SELECT 1');
+        res.json({
+            status: 'ok',
+            database: 'connected',
+            botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
+            botPollingStarted: telegramPollingStarted
+        });
+    } catch (error) {
+        console.error('Spher health check failed:', error.message);
+        res.status(503).json({
+            status: 'error',
+            database: 'unavailable',
+            botConfigured: Boolean(process.env.SPHER_BOT_TOKEN)
+        });
+    }
 });
 
 app.post('/api/auth/redeem', async (req, res) => {
@@ -232,10 +265,26 @@ app.post('/api/auth/redeem', async (req, res) => {
         }
         const authCode = codes[0];
         await connection.query('UPDATE spher_auth_codes SET used_at = NOW() WHERE id = ?', [authCode.id]);
-        await connection.query(
+        const [createdAccount] = await connection.query(
             'INSERT IGNORE INTO spher_accounts (telegram_user_id) VALUES (?)',
             [String(authCode.telegram_user_id)]
         );
+        // Assign Owner only from a private server-side setting, never from app input.
+        const configuredOwnerId = String(process.env.SPHER_OWNER_TELEGRAM_ID || '').trim();
+        if (configuredOwnerId && configuredOwnerId === String(authCode.telegram_user_id)) {
+            await connection.query(
+                "UPDATE spher_accounts SET account_role = 'owner' WHERE telegram_user_id = ?",
+                [String(authCode.telegram_user_id)]
+            );
+        }
+        // Record the 1500-Star welcome grant exactly once, in the same transaction
+        // as account creation. The unique event_key prevents duplicate grants.
+        if (createdAccount.affectedRows === 1) {
+            await connection.query(
+                'INSERT INTO spher_stars_ledger (user_id, amount, reason, event_key) SELECT user_id, 1500, ?, ? FROM spher_accounts WHERE telegram_user_id = ?',
+                ['welcome_bonus', 'welcome_bonus:' + String(authCode.telegram_user_id), String(authCode.telegram_user_id)]
+            );
+        }
         const [accounts] = await connection.query(
             'SELECT user_id, spher_number, admin_number, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
             [String(authCode.telegram_user_id)]
@@ -521,12 +570,34 @@ app.post('/api/admin/account/stars', async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
     const userId = String(req.body?.user_id || '').trim(); const amount = Number(req.body?.amount);
     if (!/^\d+$/.test(userId) || !Number.isSafeInteger(amount) || amount < -1000000000 || amount > 1000000000) return res.status(400).json({error:'Некорректный ID или сумма'});
+    const conn = await pool.getConnection();
     try {
-        const [r] = await pool.query('UPDATE spher_accounts SET stars_balance = GREATEST(0, stars_balance + ?) WHERE user_id = ?', [amount,userId]);
-        if (!r.affectedRows) return res.status(404).json({error:'Пользователь не найден'});
-        await pool.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['stars_adjust',userId,JSON.stringify({amount})]);
-        res.json({success:true});
-    } catch(e){console.error(e);res.status(500).json({error:'Не удалось изменить баланс'});}
+        await conn.beginTransaction();
+        const [rows] = await conn.query('SELECT stars_balance FROM spher_accounts WHERE user_id = ? FOR UPDATE', [userId]);
+        if (!rows.length) {
+            await conn.rollback();
+            return res.status(404).json({error:'Пользователь не найден'});
+        }
+        const oldBalance = Number(rows[0].stars_balance);
+        const newBalance = Math.max(0, oldBalance + amount);
+        const actualDelta = newBalance - oldBalance;
+        await conn.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [newBalance, userId]);
+        if (actualDelta !== 0) {
+            await conn.query(
+                'INSERT INTO spher_stars_ledger (user_id, amount, reason, event_key) VALUES (?,?,?,?)',
+                [userId, actualDelta, 'admin_adjustment', 'admin_adjustment:' + crypto.randomBytes(16).toString('hex')]
+            );
+        }
+        await conn.query('INSERT INTO spher_admin_audit (action,target_user_id,details) VALUES (?,?,?)',['stars_adjust',userId,JSON.stringify({amount:actualDelta})]);
+        await conn.commit();
+        res.json({success:true, balance:newBalance});
+    } catch(e){
+        await conn.rollback();
+        console.error(e);
+        res.status(500).json({error:'Не удалось изменить баланс'});
+    } finally {
+        conn.release();
+    }
 });
 app.post('/api/admin/account/premium', async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: 'Доступ запрещён' });
