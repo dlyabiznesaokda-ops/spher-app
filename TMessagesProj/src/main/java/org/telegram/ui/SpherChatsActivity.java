@@ -197,7 +197,8 @@ public class SpherChatsActivity extends BaseFragment {
             SpherChat chat = visibleChats.get(position);
             presentFragment(new SpherChatsActivity(sessionToken, chat.id, chat.getDisplayTitle()));
         });
-        root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
 
         emptyView = new TextView(context);
         emptyView.setGravity(Gravity.CENTER);
@@ -205,13 +206,36 @@ public class SpherChatsActivity extends BaseFragment {
         emptyView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         emptyView.setPadding(AndroidUtilities.dp(32), 0, AndroidUtilities.dp(32), 0);
         emptyView.setText("Загружаем чаты…");
-        root.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        root.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
+                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
 
         FragmentFloatingButton fab = new FragmentFloatingButton(context, null);
         fab.setImageResource(R.drawable.filled_fab_compose_32);
-        fab.setContentDescription("Новый чат");
+        fab.setContentDescription("Создать чат, группу или канал");
         fab.setOnClickListener(v -> showNewChatDialog(context));
-        root.addView(fab, FragmentFloatingButton.createDefaultLayoutParamsBig());
+        FrameLayout.LayoutParams fabParams = FragmentFloatingButton.createDefaultLayoutParamsBig();
+        fabParams.bottomMargin += AndroidUtilities.dp(58);
+        root.addView(fab, fabParams);
+
+        LinearLayout bottomTabs = new LinearLayout(context);
+        bottomTabs.setOrientation(LinearLayout.HORIZONTAL);
+        bottomTabs.setGravity(Gravity.CENTER);
+        bottomTabs.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        TextView chatsTab = new TextView(context);
+        chatsTab.setText("Чаты");
+        chatsTab.setTextSize(14);
+        chatsTab.setTypeface(AndroidUtilities.bold());
+        chatsTab.setGravity(Gravity.CENTER);
+        chatsTab.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+        bottomTabs.addView(chatsTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
+        TextView profileTab = new TextView(context);
+        profileTab.setText("Профиль");
+        profileTab.setTextSize(14);
+        profileTab.setGravity(Gravity.CENTER);
+        profileTab.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        profileTab.setOnClickListener(v -> presentFragment(new SpherProfileActivity(sessionToken), true));
+        bottomTabs.addView(profileTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
+        root.addView(bottomTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 58, Gravity.BOTTOM));
 
         loadChats();
     }
