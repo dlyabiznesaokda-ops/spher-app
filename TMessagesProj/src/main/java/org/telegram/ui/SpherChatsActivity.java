@@ -228,6 +228,13 @@ public class SpherChatsActivity extends BaseFragment {
         chatsTab.setGravity(Gravity.CENTER);
         chatsTab.setTextColor(0xff3390ec);
         bottomTabs.addView(chatsTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
+        TextView marketTab = new TextView(context);
+        marketTab.setText("Магазин");
+        marketTab.setTextSize(14);
+        marketTab.setGravity(Gravity.CENTER);
+        marketTab.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        marketTab.setOnClickListener(v -> presentFragment(new SpherMarketActivity(sessionToken), true));
+        bottomTabs.addView(marketTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
         TextView profileTab = new TextView(context);
         profileTab.setText("Профиль");
         profileTab.setTextSize(14);
