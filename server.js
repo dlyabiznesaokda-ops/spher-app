@@ -15,9 +15,17 @@ let pool;
 async function initDb() {
     try {
         if (process.env.DATABASE_URL) {
+            const dbUrl = new URL(process.env.DATABASE_URL);
             pool = mysql.createPool({
-                uri: process.env.DATABASE_URL,
-                ssl: { rejectUnauthorized: false }
+                host: dbUrl.hostname,
+                port: Number(dbUrl.port || 3306),
+                user: decodeURIComponent(dbUrl.username),
+                password: decodeURIComponent(dbUrl.password),
+                database: decodeURIComponent(dbUrl.pathname.replace(/^\//, '')),
+                ssl: { rejectUnauthorized: false },
+                waitForConnections: true,
+                connectionLimit: 10,
+                queueLimit: 0
             });
         } else {
             pool = mysql.createPool({
@@ -30,7 +38,8 @@ async function initDb() {
             });
         }
 
-        console.log("Connected to Aiven MySQL database!");
+        await pool.query('SELECT 1');
+        console.log("Connected to Spher MySQL database!");
 
         await pool.query(`
             CREATE TABLE IF NOT EXISTS spher_users (
@@ -65,7 +74,7 @@ async function initDb() {
                 display_name VARCHAR(120) NULL,
                 username VARCHAR(32) NULL UNIQUE,
                 bio TEXT NULL,
-                stars_balance BIGINT NOT NULL DEFAULT 1500,
+                stars_balance BIGINT NOT NULL DEFAULT 0,
                 premium_until DATETIME NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) AUTO_INCREMENT = 888000001;
@@ -86,6 +95,7 @@ async function initDb() {
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_drops (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, title VARCHAR(160) NOT NULL, description TEXT, quantity INT NOT NULL, remaining INT NOT NULL, starts_at DATETIME NULL, ends_at DATETIME NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_ownership (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, user_id BIGINT NOT NULL, drop_id BIGINT NULL, issued_by VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_nft_owner(user_id))`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, action VARCHAR(80) NOT NULL, target_user_id BIGINT NULL, details JSON NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+        await ensureAdminTables();
         // Backfill public +222 numbers for existing accounts without changing internal primary keys.
         const [unassigned] = await pool.query('SELECT user_id FROM spher_accounts WHERE spher_number IS NULL ORDER BY user_id');
         for (const account of unassigned) {
@@ -142,6 +152,11 @@ async function initDb() {
         await installSpherChatApi(app, pool, hashSecret);
     } catch (err) {
         console.error("Database initialization error:", err);
+        if (pool) {
+            try { await pool.end(); } catch (_) {}
+            pool = null;
+        }
+        throw err;
     }
 }
 // Database initialization and bot polling are started after all auth helpers are defined.
@@ -434,13 +449,25 @@ initDb()
     .then(() => pollSpherBot())
     .catch(error => console.error('Spher startup failed:', error));
 
-// Lightweight operational check; never exposes credentials.
-app.get('/api/health', (req, res) => {
-    res.json({
-        status: 'ok',
-        botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
-        botPollingStarted: telegramPollingStarted
-    });
+// Lightweight operational check; verifies MySQL without exposing credentials.
+app.get('/api/health', async (req, res) => {
+    try {
+        if (!pool) throw new Error('Database pool is not initialized');
+        await pool.query('SELECT 1');
+        res.json({
+            status: 'ok',
+            database: 'connected',
+            botConfigured: Boolean(process.env.SPHER_BOT_TOKEN),
+            botPollingStarted: telegramPollingStarted
+        });
+    } catch (error) {
+        console.error('Spher health check failed:', error.message);
+        res.status(503).json({
+            status: 'error',
+            database: 'unavailable',
+            botConfigured: Boolean(process.env.SPHER_BOT_TOKEN)
+        });
+    }
 });
 
 // Phone auth API: the verified phone is linked to the user's private SpherAuthBot chat.
@@ -616,6 +643,9 @@ app.post('/api/auth/redeem', async (req, res) => {
             [String(authCode.telegram_user_id)]
         );
         if (!accounts.length) throw new Error('Could not create Spher account');
+        accounts[0].stars_balance = await ensureSpherSignupBonus(
+            connection, accounts[0].user_id, accounts[0].stars_balance
+        );
         if (!accounts[0].spher_number) {
             const [allocated] = await connection.query('INSERT INTO spher_number_allocator () VALUES ()');
             await connection.query('UPDATE spher_accounts SET spher_number = ? WHERE user_id = ?', [allocated.insertId, accounts[0].user_id]);
