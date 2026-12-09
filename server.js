@@ -14,9 +14,17 @@ let pool;
 async function initDb() {
     try {
         if (process.env.DATABASE_URL) {
+            const dbUrl = new URL(process.env.DATABASE_URL);
             pool = mysql.createPool({
-                uri: process.env.DATABASE_URL,
-                ssl: { rejectUnauthorized: false }
+                host: dbUrl.hostname,
+                port: Number(dbUrl.port || 3306),
+                user: decodeURIComponent(dbUrl.username),
+                password: decodeURIComponent(dbUrl.password),
+                database: decodeURIComponent(dbUrl.pathname.replace(/^\//, '')),
+                ssl: { rejectUnauthorized: false },
+                waitForConnections: true,
+                connectionLimit: 10,
+                queueLimit: 0
             });
         } else {
             pool = mysql.createPool({
@@ -286,7 +294,7 @@ app.post('/api/auth/redeem', async (req, res) => {
             );
         }
         const [accounts] = await connection.query(
-            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
+            'SELECT user_id, spher_number, admin_number, stars_balance, premium_until, account_role FROM spher_accounts WHERE telegram_user_id = ? LIMIT 1',
             [String(authCode.telegram_user_id)]
         );
         if (!accounts.length) throw new Error('Could not create Spher account');
@@ -322,6 +330,7 @@ app.post('/api/auth/redeem', async (req, res) => {
             spher_number: spherNumber,
             stars_balance: Number(accounts[0].stars_balance),
             premium_until: accounts[0].premium_until,
+            account_role: accounts[0].account_role,
             session_token: sessionToken
         });
     } catch (error) {
@@ -339,11 +348,11 @@ app.get('/api/auth/me', async (req, res) => {
         const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
         if (!token) return res.status(401).json({ error: 'Требуется вход' });
         const [rows] = await pool.query(
-            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
+            'SELECT a.user_id, a.spher_number, a.admin_number, a.stars_balance, a.premium_until, a.account_role FROM spher_sessions s JOIN spher_accounts a ON a.user_id = s.user_id WHERE s.token_hash = ? AND s.expires_at > NOW() LIMIT 1',
             [hashSecret(token)]
         );
         if (!rows.length) return res.status(401).json({ error: 'Сессия истекла. Войди снова.' });
-        res.json({ success: true, user_id: String(rows[0].spher_number), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until });
+        res.json({ success: true, user_id: String(rows[0].spher_number), spher_number: '+' + String(rows[0].admin_number || rows[0].spher_number), stars_balance: Number(rows[0].stars_balance), premium_until: rows[0].premium_until, account_role: rows[0].account_role });
     } catch (error) {
         console.error('Spher auth session error:', error);
         res.status(500).json({ error: 'Ошибка базы данных' });
