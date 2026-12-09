@@ -98,6 +98,7 @@ async function initDb() {
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_nft_ownership (id BIGINT AUTO_INCREMENT PRIMARY KEY, gift_id BIGINT NOT NULL, user_id BIGINT NOT NULL, drop_id BIGINT NULL, issued_by VARCHAR(120) NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, INDEX idx_nft_owner(user_id))`);
         await pool.query(`CREATE TABLE IF NOT EXISTS spher_admin_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, action VARCHAR(80) NOT NULL, target_user_id BIGINT NULL, details JSON NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
         await ensureAdminTables();
+        await ensureGiftTables();
         // Backfill public +222 numbers for existing accounts without changing internal primary keys.
         const [unassigned] = await pool.query('SELECT user_id FROM spher_accounts WHERE spher_number IS NULL ORDER BY user_id');
         for (const account of unassigned) {
