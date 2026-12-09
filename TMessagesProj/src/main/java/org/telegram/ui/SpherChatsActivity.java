@@ -86,6 +86,7 @@ public class SpherChatsActivity extends BaseFragment {
     private boolean firstMessagesLoad = true;
     private boolean sending;
     private boolean paused;
+    private ChatHeader chatHeader;
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
@@ -514,7 +515,9 @@ public class SpherChatsActivity extends BaseFragment {
                 if (id == -1) finishFragment();
             }
         });
-        actionBar.addView(new ChatHeader(context, chatTitle, chatId), 0,
+        chatHeader = new ChatHeader(context, chatTitle, chatId);
+        chatHeader.setOnClickListener(v -> showChatSettingsDialog(context));
+        actionBar.addView(chatHeader, 0,
                 LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 56, 0, 8, 0));
 
         content = new LinearLayout(context);
@@ -592,6 +595,69 @@ public class SpherChatsActivity extends BaseFragment {
         });
 
         loadMessages(true);
+    }
+
+    private void showChatSettingsDialog(Context context) {
+        SpherApi.getChatSettings(sessionToken, chatId, new SpherApi.ProfileCallback() {
+            @Override public void onSuccess(org.json.JSONObject settings) {
+                String chatType = settings.optString("chat_type", "direct");
+                if ("direct".equals(chatType)) {
+                    Toast.makeText(context, "Настройки доступны для групп и каналов", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                LinearLayout fields = new LinearLayout(context);
+                fields.setOrientation(LinearLayout.VERTICAL);
+                fields.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), 0);
+
+                EditText titleInput = new EditText(context);
+                titleInput.setSingleLine(true);
+                titleInput.setTextSize(16);
+                titleInput.setHint("Название");
+                titleInput.setText(settings.optString("title", ""));
+                titleInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+                fields.addView(titleInput, new LinearLayout.LayoutParams(-1, -2));
+
+                EditText descriptionInput = new EditText(context);
+                descriptionInput.setTextSize(15);
+                descriptionInput.setHint("Описание группы или канала");
+                descriptionInput.setMinLines(2);
+                descriptionInput.setMaxLines(4);
+                descriptionInput.setText(settings.optString("description", ""));
+                descriptionInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                descriptionInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+                fields.addView(descriptionInput, new LinearLayout.LayoutParams(-1, -2));
+
+                boolean canManage = settings.optBoolean("can_manage", false);
+                AlertDialog.Builder builder = new AlertDialog.Builder(context);
+                builder.setTitle("Настройки " + ("channel".equals(chatType) ? "канала" : "группы"));
+                builder.setMessage("Участников: " + settings.optInt("member_count", 1));
+                builder.setView(fields);
+                if (canManage) {
+                    builder.setPositiveButton("Сохранить", (dialog, which) -> {
+                        String title = titleInput.getText() == null ? "" : titleInput.getText().toString().trim();
+                        String description = descriptionInput.getText() == null ? "" : descriptionInput.getText().toString().trim();
+                        SpherApi.updateChatSettings(sessionToken, chatId, title, description, new SpherApi.ProfileCallback() {
+                            @Override public void onSuccess(org.json.JSONObject updated) {
+                                chatHeader.setTitle(updated.optString("title", title));
+                                Toast.makeText(context, "Настройки сохранены", Toast.LENGTH_SHORT).show();
+                            }
+                            @Override public void onError(String error) {
+                                Toast.makeText(context, error == null ? "Не удалось сохранить" : error, Toast.LENGTH_LONG).show();
+                            }
+                        });
+                    });
+                } else {
+                    titleInput.setEnabled(false);
+                    descriptionInput.setEnabled(false);
+                    builder.setPositiveButton("Закрыть", null);
+                }
+                builder.setNegativeButton(canManage ? "Отмена" : "Готово", null);
+                showDialog(builder.create());
+            }
+            @Override public void onError(String error) {
+                Toast.makeText(context, error == null ? "Не удалось загрузить настройки" : error, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void loadMessages(boolean forceScroll) {
@@ -729,6 +795,8 @@ public class SpherChatsActivity extends BaseFragment {
 
     /** Chat header: round avatar + bold title, laid out like Telegram's chat action bar. */
     private static class ChatHeader extends FrameLayout {
+        private final TextView titleView;
+
         ChatHeader(Context context, String title, String id) {
             super(context);
             final AvatarDrawable avatarDrawable = new AvatarDrawable();
@@ -742,7 +810,7 @@ public class SpherChatsActivity extends BaseFragment {
             };
             addView(avatar, LayoutHelper.createFrame(42, 42, Gravity.LEFT | Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
 
-            TextView titleView = new TextView(context);
+            titleView = new TextView(context);
             titleView.setText(title);
             titleView.setTypeface(AndroidUtilities.bold());
             titleView.setTextSize(17);
@@ -750,6 +818,10 @@ public class SpherChatsActivity extends BaseFragment {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultTitle));
             addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 52, 0, 8, 0));
+        }
+
+        void setTitle(String title) {
+            titleView.setText(title);
         }
     }
 
