@@ -430,6 +430,33 @@ public class SpherApi {
         void onError(String error);
     }
 
+    public static void getChatSettings(String token, String chatId, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/settings", "GET", token, null);
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить настройки чата" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void updateChatSettings(String token, String chatId, String title, String description, ProfileCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("title", title == null ? "" : title.trim());
+                payload.put("description", description == null ? "" : description.trim());
+                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/settings", "PUT", token, payload);
+                mainHandler.post(() -> callback.onSuccess(result));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить настройки чата" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void getMyProfile(String token, ProfileCallback callback) {
         executor.execute(() -> {
             try {
