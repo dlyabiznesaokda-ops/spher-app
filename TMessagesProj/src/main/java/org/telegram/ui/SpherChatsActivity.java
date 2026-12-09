@@ -266,6 +266,18 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void showNewChatDialog(Context context) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Создать");
+        builder.setItems(new CharSequence[]{"Новый чат", "Новая группа", "Новый канал"},
+                (dialog, which) -> {
+                    if (which == 0) showDirectChatDialog(context);
+                    else if (which == 1) showCreateMultiChatDialog(context, "group");
+                    else if (which == 2) showCreateMultiChatDialog(context, "channel");
+                });
+        showDialog(builder.create());
+    }
+
+    private void showDirectChatDialog(Context context) {
         EditText number = new EditText(context);
         number.setSingleLine(true);
         number.setTextSize(16);
@@ -287,6 +299,59 @@ public class SpherChatsActivity extends BaseFragment {
             SpherApi.createDirectChat(sessionToken, peer, new SpherApi.ActionCallback() {
                 @Override public void onSuccess(String id) { presentFragment(new SpherChatsActivity(sessionToken, id, peer)); }
                 @Override public void onError(String error) { Toast.makeText(context, error == null ? "Ошибка" : error, Toast.LENGTH_LONG).show(); }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showCreateMultiChatDialog(Context context, String chatType) {
+        LinearLayout fields = new LinearLayout(context);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(8), AndroidUtilities.dp(20), 0);
+
+        EditText titleInput = new EditText(context);
+        titleInput.setSingleLine(true);
+        titleInput.setTextSize(16);
+        titleInput.setHint(chatType.equals("channel") ? "Название канала" : "Название группы");
+        titleInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        fields.addView(titleInput, new LinearLayout.LayoutParams(-1, -2));
+
+        EditText membersInput = new EditText(context);
+        membersInput.setSingleLine(false);
+        membersInput.setMinLines(1);
+        membersInput.setMaxLines(3);
+        membersInput.setTextSize(15);
+        membersInput.setHint("Номера участников через запятую (необязательно)");
+        membersInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        membersInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        fields.addView(membersInput, new LinearLayout.LayoutParams(-1, -2));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle(chatType.equals("channel") ? "Новый канал Spher" : "Новая группа Spher");
+        builder.setView(fields);
+        builder.setPositiveButton("Создать", (dialog, which) -> {
+            String title = titleInput.getText() == null ? "" : titleInput.getText().toString().trim();
+            if (title.isEmpty()) {
+                Toast.makeText(context, "Укажи название", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ArrayList<String> memberNumbers = new ArrayList<>();
+            String raw = membersInput.getText() == null ? "" : membersInput.getText().toString();
+            if (!raw.trim().isEmpty()) {
+                for (String value : raw.split("[,;\\n]+")) {
+                    String number = value.trim();
+                    if (!number.isEmpty()) memberNumbers.add(number);
+                }
+            }
+            String endpoint = chatType.equals("channel") ? "/api/chats/channel" : "/api/chats/group";
+            SpherApi.createMultiUserChat(sessionToken, endpoint, title, memberNumbers, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    presentFragment(new SpherChatsActivity(sessionToken, id, title));
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось создать" : error, Toast.LENGTH_LONG).show();
+                }
             });
         });
         builder.setNegativeButton("Отмена", null);
