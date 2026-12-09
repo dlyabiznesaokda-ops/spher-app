@@ -249,7 +249,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             const [items] = await pool.query(
                 `SELECT c.id, c.chat_type, c.title, c.description, c.created_by,
                         m.role, (SELECT COUNT(*) FROM spher_chat_members all_members WHERE all_members.chat_id = c.id) AS member_count
@@ -271,7 +271,7 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             const user = await authenticatedUser(req, res);
             if (!user) return;
             const chatId = String(req.params.chatId || '');
-            if (!/^\\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
             const membership = await requireMembership(chatId, user.user_id);
             if (!membership) return res.status(404).json({ error: 'Чат не найден или нет доступа' });
             if (!['owner', 'admin'].includes(membership.role)) return res.status(403).json({ error: 'Изменять настройки могут только владелец и администраторы' });
