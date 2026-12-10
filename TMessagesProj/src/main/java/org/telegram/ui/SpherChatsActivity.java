@@ -6,6 +6,8 @@
  */
 package org.telegram.ui;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -307,12 +309,43 @@ public class SpherChatsActivity extends BaseFragment {
     private void showNewChatDialog(Context context) {
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("Создать");
-        builder.setItems(new CharSequence[]{"Новый чат", "Новая группа", "Новый канал"},
+        builder.setItems(new CharSequence[]{"Новый чат", "Новая группа", "Новый канал", "Вступить по ссылке"},
                 (dialog, which) -> {
                     if (which == 0) showDirectChatDialog(context);
                     else if (which == 1) showCreateMultiChatDialog(context, "group");
                     else if (which == 2) showCreateMultiChatDialog(context, "channel");
+                    else if (which == 3) showJoinChatDialog(context);
                 });
+        showDialog(builder.create());
+    }
+
+    private void showJoinChatDialog(Context context) {
+        EditText inviteInput = new EditText(context);
+        inviteInput.setSingleLine(true);
+        inviteInput.setTextSize(16);
+        inviteInput.setHint("Вставь ссылку-приглашение Spher");
+        inviteInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        inviteInput.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Вступить в группу или канал");
+        builder.setView(inviteInput);
+        builder.setPositiveButton("Вступить", (dialog, which) -> {
+            String link = inviteInput.getText() == null ? "" : inviteInput.getText().toString().trim();
+            if (link.isEmpty()) {
+                Toast.makeText(context, "Вставь ссылку-приглашение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SpherApi.joinChatByInvite(sessionToken, link, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    presentFragment(new SpherChatsActivity(sessionToken, id, "Чат Spher"), true);
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось вступить" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
         showDialog(builder.create());
     }
 
@@ -666,6 +699,33 @@ public class SpherChatsActivity extends BaseFragment {
                 fields.addView(descriptionInput, new LinearLayout.LayoutParams(-1, -2));
 
                 boolean canManage = settings.optBoolean("can_manage", false);
+                if (canManage) {
+                    TextView inviteButton = new TextView(context);
+                    inviteButton.setText("Создать ссылку-приглашение");
+                    inviteButton.setTextSize(15);
+                    inviteButton.setTextColor(0xff3390ec);
+                    inviteButton.setPadding(0, AndroidUtilities.dp(14), 0, AndroidUtilities.dp(10));
+                    inviteButton.setOnClickListener(v -> SpherApi.createInviteLink(sessionToken, chatId, new SpherApi.ActionCallback() {
+                        @Override public void onSuccess(String link) {
+                            new AlertDialog.Builder(context)
+                                    .setTitle("Ссылка приглашения")
+                                    .setMessage(link)
+                                    .setPositiveButton("Скопировать", (d, w) -> {
+                                        ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                        if (clipboard != null) {
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("Spher invite", link));
+                                            Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show();
+                                        }
+                                    })
+                                    .setNegativeButton("Закрыть", null)
+                                    .show();
+                        }
+                        @Override public void onError(String error) {
+                            Toast.makeText(context, error == null ? "Не удалось создать ссылку" : error, Toast.LENGTH_LONG).show();
+                        }
+                    }));
+                    fields.addView(inviteButton, new LinearLayout.LayoutParams(-1, -2));
+                }
                 AlertDialog.Builder builder = new AlertDialog.Builder(context);
                 builder.setTitle("Настройки " + ("channel".equals(chatType) ? "канала" : "группы"));
                 builder.setMessage("Участников: " + settings.optInt("member_count", 1));
