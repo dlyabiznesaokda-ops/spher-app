@@ -943,7 +943,7 @@ app.delete('/api/auth/sessions/:sessionId', async (req, res) => {
         const account = await authAccountFromRequest(req, res);
         if (!account) return;
         const sessionId = String(req.params.sessionId || '');
-        if (!/^\\d+$/.test(sessionId)) return res.status(400).json({ error: 'Некорректный ID сеанса' });
+        if (!/^\d+$/.test(sessionId)) return res.status(400).json({ error: 'Некорректный ID сеанса' });
         const authorization = String(req.get('authorization') || '');
         const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
         const [rows] = await pool.query(
