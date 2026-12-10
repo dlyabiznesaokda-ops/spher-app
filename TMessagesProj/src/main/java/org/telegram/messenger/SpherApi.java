@@ -311,6 +311,26 @@ public class SpherApi {
         });
     }
 
+    public interface ContactsCallback {
+        void onSuccess(JSONArray contacts);
+        void onError(String error);
+    }
+
+    public static void getSpherContacts(String token, ContactsCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/contacts", "GET", token, null);
+                JSONArray contacts = result.optJSONArray("items");
+                if (contacts == null) contacts = new JSONArray();
+                JSONArray response = contacts;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить контакты Spher" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void addSpherContact(String token, String number, ActionCallback callback) {
         executor.execute(() -> {
             try {
