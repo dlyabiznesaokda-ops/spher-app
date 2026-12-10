@@ -297,6 +297,219 @@ public class SpherChatsActivity extends BaseFragment {
         });
     }
 
+    private static class FolderData {
+        String id;
+        String title;
+        ArrayList<String> chatIds = new ArrayList<>();
+    }
+
+    private void loadFolders() {
+        SpherApi.getChatFolders(sessionToken, new SpherApi.FoldersCallback() {
+            @Override public void onSuccess(JSONArray items) {
+                chatFolders.clear();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    FolderData folder = new FolderData();
+                    folder.id = item.optString("id", "");
+                    folder.title = item.optString("title", "Папка");
+                    JSONArray ids = item.optJSONArray("chat_ids");
+                    if (ids != null) {
+                        for (int j = 0; j < ids.length(); j++) folder.chatIds.add(ids.optString(j, ""));
+                    }
+                    chatFolders.add(folder);
+                }
+                if (!activeFolderId.isEmpty() && findFolder(activeFolderId) == null) activeFolderId = "";
+                buildFolderBar(folderChips == null ? getParentActivity() : folderChips.getContext());
+                applyFilter();
+            }
+
+            @Override public void onError(String error) {
+                if (folderChips != null) {
+                    Toast.makeText(folderChips.getContext(), error == null ? "Не удалось загрузить папки" : error, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private FolderData findFolder(String id) {
+        for (FolderData folder : chatFolders) if (folder.id.equals(id)) return folder;
+        return null;
+    }
+
+    private void buildFolderBar(Context context) {
+        if (folderChips == null || context == null) return;
+        folderChips.removeAllViews();
+        addFolderChip(context, "Все", "", activeFolderId.isEmpty(), null);
+        for (FolderData folder : chatFolders) {
+            addFolderChip(context, folder.title, folder.id, folder.id.equals(activeFolderId), folder);
+        }
+        addFolderChip(context, "Папки +", "manage", false, null);
+    }
+
+    private void addFolderChip(Context context, String title, String id, boolean selected, FolderData folder) {
+        TextView chip = new TextView(context);
+        chip.setText(title);
+        chip.setTextSize(13);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(7), AndroidUtilities.dp(13), AndroidUtilities.dp(7));
+        chip.setTextColor(selected ? Color.WHITE : Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(selected ? 0xff3390ec : Theme.getColor(Theme.key_windowBackgroundGray));
+        background.setCornerRadius(AndroidUtilities.dp(18));
+        chip.setBackground(background);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.leftMargin = AndroidUtilities.dp(4);
+        params.rightMargin = AndroidUtilities.dp(4);
+        folderChips.addView(chip, params);
+        chip.setOnClickListener(v -> {
+            if ("manage".equals(id)) {
+                showFolderMenu(context);
+                return;
+            }
+            activeFolderId = id;
+            buildFolderBar(context);
+            applyFilter();
+        });
+        if (folder != null) {
+            chip.setOnLongClickListener(v -> {
+                showFolderOptions(context, folder);
+                return true;
+            });
+        }
+    }
+
+    private void showFolderMenu(Context context) {
+        CharSequence[] options = chatFolders.isEmpty()
+                ? new CharSequence[]{"Создать папку"}
+                : new CharSequence[]{"Создать папку", "Добавить чаты в папку"};
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Папки чатов");
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) showCreateFolderDialog(context);
+            else showChooseFolderForChats(context);
+        });
+        builder.setNegativeButton("Закрыть", null);
+        showDialog(builder.create());
+    }
+
+    private void showCreateFolderDialog(Context context) {
+        EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setHint("Название папки");
+        input.setTextSize(16);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Новая папка");
+        builder.setView(input);
+        builder.setPositiveButton("Создать", (dialog, which) -> {
+            String title = input.getText() == null ? "" : input.getText().toString().trim();
+            if (title.isEmpty()) {
+                Toast.makeText(context, "Введи название папки", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SpherApi.createChatFolder(sessionToken, title, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    Toast.makeText(context, "Папка создана", Toast.LENGTH_SHORT).show();
+                    loadFolders();
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось создать папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showFolderOptions(Context context, FolderData folder) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle(folder.title);
+        builder.setItems(new CharSequence[]{"Переименовать", "Удалить"}, (dialog, which) -> {
+            if (which == 0) showRenameFolderDialog(context, folder);
+            else showDeleteFolderDialog(context, folder);
+        });
+        showDialog(builder.create());
+    }
+
+    private void showRenameFolderDialog(Context context, FolderData folder) {
+        EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setText(folder.title);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Переименовать папку");
+        builder.setView(input);
+        builder.setPositiveButton("Сохранить", (dialog, which) -> {
+            String title = input.getText() == null ? "" : input.getText().toString().trim();
+            SpherApi.updateChatFolder(sessionToken, folder.id, title, null, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) { loadFolders(); }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось переименовать папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showDeleteFolderDialog(Context context, FolderData folder) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Удалить папку?");
+        builder.setMessage("Чаты останутся в общем списке.");
+        builder.setPositiveButton("Удалить", (dialog, which) -> SpherApi.deleteChatFolder(sessionToken, folder.id, new SpherApi.ActionCallback() {
+            @Override public void onSuccess(String id) {
+                if (activeFolderId.equals(id)) activeFolderId = "";
+                loadFolders();
+            }
+            @Override public void onError(String error) {
+                Toast.makeText(context, error == null ? "Не удалось удалить папку" : error, Toast.LENGTH_LONG).show();
+            }
+        }));
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showChooseFolderForChats(Context context) {
+        if (cachedChats.isEmpty()) {
+            Toast.makeText(context, "Сначала создай чат или группу", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] titles = new CharSequence[chatFolders.size()];
+        for (int i = 0; i < chatFolders.size(); i++) titles[i] = chatFolders.get(i).title;
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Выбери папку");
+        builder.setItems(titles, (dialog, which) -> showChatSelectionDialog(context, chatFolders.get(which)));
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showChatSelectionDialog(Context context, FolderData folder) {
+        String[] titles = new String[cachedChats.size()];
+        boolean[] checked = new boolean[cachedChats.size()];
+        for (int i = 0; i < cachedChats.size(); i++) {
+            SpherChat chat = cachedChats.get(i);
+            titles[i] = chat.getDisplayTitle();
+            checked[i] = folder.chatIds.contains(chat.id);
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Чаты в папке «" + folder.title + "»");
+        builder.setMultiChoiceItems(titles, checked, (dialog, which, isChecked) -> checked[which] = isChecked);
+        builder.setPositiveButton("Сохранить", (dialog, which) -> {
+            JSONArray ids = new JSONArray();
+            for (int i = 0; i < cachedChats.size(); i++) if (checked[i]) ids.put(cachedChats.get(i).id);
+            SpherApi.updateChatFolder(sessionToken, folder.id, null, ids, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    Toast.makeText(context, "Папка сохранена", Toast.LENGTH_SHORT).show();
+                    loadFolders();
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось сохранить папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
     private void applyFilter() {
         if (adapter == null) return;
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
