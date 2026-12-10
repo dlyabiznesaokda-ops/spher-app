@@ -2178,16 +2178,10 @@ public class LoginActivity extends BaseFragment implements NotificationCenter.No
             accountView.setClickable(false);
             if (!chatsOpened) {
                 chatsOpened = true;
-                // OceanGram model: native Telegram UI (MainTabs/Dialogs), not custom list
-                try {
-                    android.os.Bundle args = new android.os.Bundle();
-                    args.putBoolean("afterSignup", false);
-                    MainTabsActivity mainTabsActivity = new MainTabsActivity();
-                    mainTabsActivity.prepareDialogsActivity(args);
-                    LoginActivity.this.presentFragment(mainTabsActivity, true);
-                } catch (Exception e) {
-                    LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true);
-                }
+                // Spher accounts must open the Spher-native chat list.
+                // MainTabsActivity uses Telegram's own dialogs and contacts,
+                // which are not connected to the Spher account backend.
+                LoginActivity.this.presentFragment(new SpherChatsActivity(data.sessionToken), true);
             }
         }
 
