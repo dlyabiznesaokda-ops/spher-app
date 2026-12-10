@@ -1176,9 +1176,71 @@ app.post('/api/stars/transfer', async (req, res) => {
     }
 });
 
-// Проверка работы сервера
+// Главная страница Spher — публичный сайт проекта.
 app.get('/', (req, res) => {
-    res.send('Spher Backend работает! Перейди на /admin для управления значками.');
+    res.type('html').send(`<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#090914">
+<meta name="description" content="Spher — самостоятельный мессенджер. Твой номер. Твои возможности.">
+<title>Spher — Твой номер. Твои возможности.</title>
+<style>
+:root{color-scheme:dark;--bg:#090914;--panel:#111326;--muted:#a8abc4;--text:#f7f7ff;--purple:#8b5cf6;--blue:#4f8cff;--line:rgba(255,255,255,.1)}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 75% 0%,rgba(91,67,190,.22),transparent 38%),radial-gradient(ellipse at 8% 35%,rgba(45,101,210,.13),transparent 34%),var(--bg);color:var(--text);font:16px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:inherit;text-decoration:none}.wrap{width:min(1120px,calc(100% - 40px));margin:auto}
+header{height:78px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:12px;font-size:21px;font-weight:850;letter-spacing:.16em}.logo{width:38px;height:38px;border-radius:13px;background:linear-gradient(135deg,#9b72ff,#4c7fff);display:grid;place-items:center;box-shadow:0 8px 30px #7258dc55;font-size:19px}.nav{display:flex;gap:28px;color:#c5c6d8;font-size:14px}.nav a:hover{color:white}.admin{padding:10px 17px;border:1px solid #ffffff26;border-radius:12px;font-size:14px;background:#ffffff08}
+.hero{min-height:610px;display:grid;grid-template-columns:1.05fr .95fr;gap:48px;align-items:center;padding:72px 0 86px}.eyebrow{display:inline-flex;align-items:center;gap:9px;border:1px solid #8b5cf655;background:#8b5cf614;color:#c9b8ff;padding:7px 12px;border-radius:99px;font-size:12px;letter-spacing:.08em;text-transform:uppercase}.dot{width:7px;height:7px;border-radius:50%;background:#9c7aff;box-shadow:0 0 12px #9c7aff}h1{font-size:clamp(48px,6vw,76px);line-height:1.02;letter-spacing:-.055em;margin:24px 0 22px}h1 span{background:linear-gradient(95deg,#b89aff,#72a8ff);background-clip:text;-webkit-background-clip:text;color:transparent}.lead{font-size:18px;color:var(--muted);max-width:510px}.actions{display:flex;gap:13px;flex-wrap:wrap;margin-top:32px}.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:13px 19px;border-radius:13px;font-weight:700;font-size:14px;transition:.2s}.primary{background:linear-gradient(110deg,#895cf6,#527fff);box-shadow:0 12px 35px #7559ed40}.primary:hover{transform:translateY(-2px);filter:brightness(1.1)}.secondary{border:1px solid var(--line);background:#ffffff08}.note{font-size:12px;color:#8589a8;margin-top:16px}
+.preview{position:relative;min-height:420px;display:grid;place-items:center}.glow{position:absolute;width:330px;height:330px;border-radius:50%;background:linear-gradient(135deg,#885cf6,#3f85ff);filter:blur(90px);opacity:.28}.phone{position:relative;width:min(290px,80%);padding:13px;border-radius:34px;border:1px solid #ffffff2b;background:linear-gradient(150deg,#252844,#101222 65%);box-shadow:0 30px 100px #0009,0 0 0 8px #ffffff08;transform:rotate(4deg)}.screen{min-height:390px;border-radius:24px;background:linear-gradient(160deg,#171b34,#0c1020);padding:20px 16px;overflow:hidden}.screen-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:25px;font-weight:800;letter-spacing:.12em}.avatar{width:38px;height:38px;border-radius:13px;background:linear-gradient(135deg,#9b72ff,#4c7fff);display:grid;place-items:center}.chat{display:flex;align-items:center;gap:11px;padding:12px 3px;border-bottom:1px solid #ffffff0d}.chat-icon{width:42px;height:42px;border-radius:15px;display:grid;place-items:center;background:#7660d533;font-size:19px}.chat b{display:block;font-size:13px}.chat small{color:#9298b8;font-size:11px}.unread{margin-left:auto;background:#795de5;border-radius:20px;padding:2px 7px;font-size:10px}.bubble{margin:20px 0 0 auto;padding:11px 13px;border-radius:15px 15px 4px 15px;background:linear-gradient(120deg,#7959dc,#4b75d9);width:78%;font-size:12px}
+section{padding:75px 0}.section-head{text-align:center;max-width:650px;margin:0 auto 38px}.kicker{color:#a993ff;text-transform:uppercase;letter-spacing:.16em;font-size:11px;font-weight:800}.section-head h2{font-size:clamp(30px,4vw,43px);letter-spacing:-.04em;line-height:1.12;margin:12px 0}.section-head p{color:var(--muted);margin:0}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:15px}.feature{padding:24px;border:1px solid var(--line);border-radius:19px;background:linear-gradient(145deg,#ffffff0b,#ffffff04);min-height:178px}.feature-icon{width:43px;height:43px;border-radius:14px;display:grid;place-items:center;background:#8c6bff20;font-size:20px;margin-bottom:17px}.feature h3{margin:0 0 7px;font-size:17px}.feature p{margin:0;color:var(--muted);font-size:14px}.banner{border:1px solid #9a7aff44;border-radius:24px;padding:34px;background:radial-gradient(ellipse at 90% 20%,#7658d644,transparent 45%),linear-gradient(120deg,#17152c,#11172b);display:flex;align-items:center;justify-content:space-between;gap:25px}.banner h2{font-size:27px;line-height:1.2;margin:0 0 8px}.banner p{margin:0;color:var(--muted);font-size:14px}.status{display:inline-flex;align-items:center;gap:9px;padding:10px 13px;border-radius:12px;background:#ffffff09;border:1px solid var(--line);font-size:13px;color:#c7c9dc}.status i{width:8px;height:8px;border-radius:50%;background:#e2b45a}.status.ok i{background:#4ade80;box-shadow:0 0 10px #4ade80}
+footer{margin-top:70px;border-top:1px solid var(--line);padding:28px 0;color:#8589a8;font-size:12px}.foot{display:flex;justify-content:space-between;gap:20px;align-items:center}.foot strong{color:#d9d9eb;letter-spacing:.13em}
+@media(max-width:800px){.nav{display:none}.hero{grid-template-columns:1fr;padding:58px 0 45px;gap:18px}.preview{min-height:390px}.grid{grid-template-columns:repeat(2,1fr)}.banner{align-items:flex-start;flex-direction:column}}
+@media(max-width:520px){.wrap{width:min(100% - 28px,1120px)}header{height:68px}.brand{font-size:18px}.hero{padding-top:48px}h1{font-size:49px}.lead{font-size:16px}.grid{grid-template-columns:1fr}.feature{min-height:0}.phone{width:260px}.screen{min-height:355px}.banner{padding:25px}.foot{align-items:flex-start;flex-direction:column}section{padding:58px 0}}
+</style>
+</head>
+<body>
+<header class="wrap">
+<a class="brand" href="#"><span class="logo">S</span> SPHER</a>
+<nav class="nav"><a href="#about">О проекте</a><a href="#features">Возможности</a><a href="#status">Статус</a></nav>
+<a class="admin" href="/admin">Панель управления ↗</a>
+</header>
+<main>
+<div class="wrap hero" id="about">
+<div>
+<div class="eyebrow"><span class="dot"></span> Новый взгляд на общение</div>
+<h1>Твой номер.<br><span>Твои возможности.</span></h1>
+<p class="lead">Spher — самостоятельный мессенджер для общения, сообществ и цифровых возможностей. Всё важное — в одном пространстве.</p>
+<div class="actions"><a class="btn primary" href="#features">Открыть возможности <span>→</span></a><a class="btn secondary" href="/admin">Панель Spher ↗</a></div>
+<div class="note">Сайт проекта Spher · Приложение готовится к дальнейшему развитию</div>
+</div>
+<div class="preview" aria-label="Иллюстрация интерфейса Spher"><div class="glow"></div><div class="phone"><div class="screen">
+<div class="screen-top"><span>SPHER</span><span class="avatar">S</span></div>
+<div class="chat"><div class="chat-icon">✦</div><div><b>Spher Updates</b><small>Новости и обновления проекта</small></div><span class="unread">2</span></div>
+<div class="chat"><div class="chat-icon">◈</div><div><b>Команда</b><small>Добро пожаловать в Spher</small></div></div>
+<div class="chat"><div class="chat-icon">☰</div><div><b>Сообщества</b><small>Группы и каналы</small></div></div>
+<div class="bubble">Привет! Добро пожаловать в Spher ✨</div>
+</div></div></div>
+</div>
+<section id="features"><div class="wrap">
+<div class="section-head"><div class="kicker">Возможности</div><h2>Общение без лишних границ</h2><p>Основные направления, вокруг которых развивается экосистема Spher.</p></div>
+<div class="grid">
+<article class="feature"><div class="feature-icon">💬</div><h3>Личные чаты</h3><p>Общайся с друзьями и сохраняй важные разговоры в одном месте.</p></article>
+<article class="feature"><div class="feature-icon">◉</div><h3>Группы и каналы</h3><p>Создавай сообщества, делись новостями и собирай свою аудиторию.</p></article>
+<article class="feature"><div class="feature-icon">👤</div><h3>Профиль Spher</h3><p>Собственный номер, имя и персональные настройки аккаунта.</p></article>
+<article class="feature"><div class="feature-icon">⭐</div><h3>Spher Stars</h3><p>Внутренняя система Stars для цифровых возможностей проекта.</p></article>
+<article class="feature"><div class="feature-icon">🎁</div><h3>Подарки и NFT</h3><p>Цифровые подарки и коллекционные предметы экосистемы.</p></article>
+<article class="feature"><div class="feature-icon">🔐</div><h3>Свой аккаунт</h3><p>Отдельная система аккаунтов и авторизации Spher.</p></article>
+</div>
+</div></section>
+<section id="status"><div class="wrap"><div class="banner"><div><div class="kicker">Экосистема Spher</div><h2>Проект развивается</h2><p>Следи за обновлениями и новыми возможностями Spher.</p></div><div class="status" id="server-status"><i></i><span>Проверяем сервер…</span></div></div></div></section>
+</main>
+<footer><div class="wrap foot"><div><strong>SPHER</strong><div>Твой номер. Твои возможности.</div></div><div>© <span id="year"></span> Spher Project · Неофициальный независимый проект</div><a href="/admin">Администрирование ↗</a></div></footer>
+<script>
+document.getElementById('year').textContent=new Date().getFullYear();
+fetch('/api/health').then(r=>r.json()).then(data=>{const el=document.getElementById('server-status');if(data.status==='ok'){el.classList.add('ok');el.querySelector('span').textContent='Сервер отвечает';}else{el.querySelector('span').textContent='Сервер временно недоступен';}}).catch(()=>{document.querySelector('#server-status span').textContent='Статус сервера неизвестен';});
+</script>
+</body>
+</html>`);
 });
 
 // Визуальная веб-админка прямо по адресу /admin
