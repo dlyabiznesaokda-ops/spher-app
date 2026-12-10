@@ -471,6 +471,36 @@ public class SpherApi {
         void onError(String error);
     }
 
+    public static void createInviteLink(String token, String chatId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/invite", "POST", token, new JSONObject());
+                String link = result.optString("invite_link", "");
+                if (link.isEmpty()) throw new Exception("Сервер не вернул ссылку приглашения");
+                mainHandler.post(() -> callback.onSuccess(link));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось создать ссылку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void joinChatByInvite(String token, String inviteLink, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("invite_link", inviteLink == null ? "" : inviteLink.trim());
+                JSONObject result = authenticatedRequest("/api/chats/join", "POST", token, payload);
+                String id = result.optString("chat_id", "");
+                if (id.isEmpty()) throw new Exception("Сервер не вернул ID чата");
+                mainHandler.post(() -> callback.onSuccess(id));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось вступить в чат" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void getChatSettings(String token, String chatId, ProfileCallback callback) {
         executor.execute(() -> {
             try {
