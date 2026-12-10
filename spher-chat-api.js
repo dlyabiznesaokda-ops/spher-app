@@ -43,6 +43,26 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         )
     `);
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_folders (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            title VARCHAR(64) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_spher_user_folder (user_id, title),
+            INDEX idx_spher_folder_user (user_id)
+        )
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_folder_items (
+            folder_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            chat_id BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (folder_id, chat_id),
+            INDEX idx_spher_folder_items_user (user_id, folder_id)
+        )
+    `);
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_messages (
             id BIGINT AUTO_INCREMENT PRIMARY KEY,
             chat_id BIGINT NOT NULL,
