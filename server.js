@@ -526,9 +526,20 @@ async function ensureSpherSignupBonus(connection, userId, currentBalance) {
         'SELECT stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE',
         [userId]
     );
-    const balance = accountRows.length
+    let balance = accountRows.length
         ? Math.max(0, Number(accountRows[0].stars_balance || 0))
         : Math.max(0, Number(currentBalance || 0));
+    const [latestLedgerRows] = await connection.query(
+        'SELECT balance_after FROM spher_stars_ledger WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+        [userId]
+    );
+    if (latestLedgerRows.length) {
+        const recordedBalance = Math.max(0, Number(latestLedgerRows[0].balance_after || 0));
+        if (recordedBalance > balance) {
+            balance = recordedBalance;
+            await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [balance, userId]);
+        }
+    }
     const [existing] = await connection.query(
         "SELECT id, amount FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
         [userId]
