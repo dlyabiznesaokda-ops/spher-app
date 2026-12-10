@@ -6,6 +6,8 @@
  */
 package org.telegram.ui;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -27,8 +29,10 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -38,6 +42,8 @@ import android.widget.Toast;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SpherApi;
@@ -102,6 +108,9 @@ public class SpherChatsActivity extends BaseFragment {
     private TextView emptyView;
     private final ArrayList<SpherChat> cachedChats = new ArrayList<>();
     private final ArrayList<SpherChat> visibleChats = new ArrayList<>();
+    private final ArrayList<FolderData> chatFolders = new ArrayList<>();
+    private LinearLayout folderChips;
+    private String activeFolderId = "";
     private String searchQuery = "";
     private boolean loading;
 
@@ -187,6 +196,14 @@ public class SpherChatsActivity extends BaseFragment {
         root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         fragmentView = root;
 
+        HorizontalScrollView folderScroll = new HorizontalScrollView(context);
+        folderScroll.setHorizontalScrollBarEnabled(false);
+        folderChips = new LinearLayout(context);
+        folderChips.setOrientation(LinearLayout.HORIZONTAL);
+        folderChips.setGravity(Gravity.CENTER_VERTICAL);
+        folderScroll.addView(folderChips, new HorizontalScrollView.LayoutParams(-2, -1));
+        root.addView(folderScroll, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.TOP | Gravity.LEFT));
+
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setSelectorDrawableColor(Theme.getColor(Theme.key_listSelector));
@@ -198,7 +215,7 @@ public class SpherChatsActivity extends BaseFragment {
             presentFragment(new SpherChatsActivity(sessionToken, chat.id, chat.getDisplayTitle()));
         });
         root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
+                Gravity.TOP | Gravity.LEFT, 0, 44, 0, 58));
 
         emptyView = new TextView(context);
         emptyView.setGravity(Gravity.CENTER);
@@ -207,7 +224,7 @@ public class SpherChatsActivity extends BaseFragment {
         emptyView.setPadding(AndroidUtilities.dp(32), 0, AndroidUtilities.dp(32), 0);
         emptyView.setText("Загружаем чаты…");
         root.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
+                Gravity.TOP | Gravity.LEFT, 0, 44, 0, 58));
 
         FragmentFloatingButton fab = new FragmentFloatingButton(context, null);
         fab.setImageResource(R.drawable.filled_fab_compose_32);
@@ -228,6 +245,13 @@ public class SpherChatsActivity extends BaseFragment {
         chatsTab.setGravity(Gravity.CENTER);
         chatsTab.setTextColor(0xff3390ec);
         bottomTabs.addView(chatsTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
+        TextView contactsTab = new TextView(context);
+        contactsTab.setText("Контакты");
+        contactsTab.setTextSize(14);
+        contactsTab.setGravity(Gravity.CENTER);
+        contactsTab.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        contactsTab.setOnClickListener(v -> presentFragment(new SpherContactsActivity(sessionToken), true));
+        bottomTabs.addView(contactsTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
         TextView marketTab = new TextView(context);
         marketTab.setText("Магазин");
         marketTab.setTextSize(14);
@@ -244,6 +268,8 @@ public class SpherChatsActivity extends BaseFragment {
         bottomTabs.addView(profileTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
         root.addView(bottomTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 58, Gravity.BOTTOM));
 
+        buildFolderBar(context);
+        loadFolders();
         loadChats();
     }
 
@@ -272,20 +298,243 @@ public class SpherChatsActivity extends BaseFragment {
         });
     }
 
+    private static class FolderData {
+        String id;
+        String title;
+        ArrayList<String> chatIds = new ArrayList<>();
+    }
+
+    private void loadFolders() {
+        SpherApi.getChatFolders(sessionToken, new SpherApi.FoldersCallback() {
+            @Override public void onSuccess(JSONArray items) {
+                chatFolders.clear();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject item = items.optJSONObject(i);
+                    if (item == null) continue;
+                    FolderData folder = new FolderData();
+                    folder.id = item.optString("id", "");
+                    folder.title = item.optString("title", "Папка");
+                    JSONArray ids = item.optJSONArray("chat_ids");
+                    if (ids != null) {
+                        for (int j = 0; j < ids.length(); j++) folder.chatIds.add(ids.optString(j, ""));
+                    }
+                    chatFolders.add(folder);
+                }
+                if (!activeFolderId.isEmpty() && findFolder(activeFolderId) == null) activeFolderId = "";
+                buildFolderBar(folderChips == null ? getParentActivity() : folderChips.getContext());
+                applyFilter();
+            }
+
+            @Override public void onError(String error) {
+                if (folderChips != null) {
+                    Toast.makeText(folderChips.getContext(), error == null ? "Не удалось загрузить папки" : error, Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private FolderData findFolder(String id) {
+        for (FolderData folder : chatFolders) if (folder.id.equals(id)) return folder;
+        return null;
+    }
+
+    private void buildFolderBar(Context context) {
+        if (folderChips == null || context == null) return;
+        folderChips.removeAllViews();
+        addFolderChip(context, "Все", "", activeFolderId.isEmpty(), null);
+        for (FolderData folder : chatFolders) {
+            addFolderChip(context, folder.title, folder.id, folder.id.equals(activeFolderId), folder);
+        }
+        addFolderChip(context, "Папки +", "manage", false, null);
+    }
+
+    private void addFolderChip(Context context, String title, String id, boolean selected, FolderData folder) {
+        TextView chip = new TextView(context);
+        chip.setText(title);
+        chip.setTextSize(13);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(7), AndroidUtilities.dp(13), AndroidUtilities.dp(7));
+        chip.setTextColor(selected ? Color.WHITE : Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(selected ? 0xff3390ec : Theme.getColor(Theme.key_windowBackgroundGray));
+        background.setCornerRadius(AndroidUtilities.dp(18));
+        chip.setBackground(background);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.leftMargin = AndroidUtilities.dp(4);
+        params.rightMargin = AndroidUtilities.dp(4);
+        folderChips.addView(chip, params);
+        chip.setOnClickListener(v -> {
+            if ("manage".equals(id)) {
+                showFolderMenu(context);
+                return;
+            }
+            activeFolderId = id;
+            buildFolderBar(context);
+            applyFilter();
+        });
+        if (folder != null) {
+            chip.setOnLongClickListener(v -> {
+                showFolderOptions(context, folder);
+                return true;
+            });
+        }
+    }
+
+    private void showFolderMenu(Context context) {
+        CharSequence[] options = chatFolders.isEmpty()
+                ? new CharSequence[]{"Создать папку"}
+                : new CharSequence[]{"Создать папку", "Добавить чаты в папку"};
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Папки чатов");
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) showCreateFolderDialog(context);
+            else showChooseFolderForChats(context);
+        });
+        builder.setNegativeButton("Закрыть", null);
+        showDialog(builder.create());
+    }
+
+    private void showCreateFolderDialog(Context context) {
+        EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setHint("Название папки");
+        input.setTextSize(16);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Новая папка");
+        builder.setView(input);
+        builder.setPositiveButton("Создать", (dialog, which) -> {
+            String title = input.getText() == null ? "" : input.getText().toString().trim();
+            if (title.isEmpty()) {
+                Toast.makeText(context, "Введи название папки", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SpherApi.createChatFolder(sessionToken, title, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    Toast.makeText(context, "Папка создана", Toast.LENGTH_SHORT).show();
+                    loadFolders();
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось создать папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showFolderOptions(Context context, FolderData folder) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle(folder.title);
+        builder.setItems(new CharSequence[]{"Переименовать", "Удалить"}, (dialog, which) -> {
+            if (which == 0) showRenameFolderDialog(context, folder);
+            else showDeleteFolderDialog(context, folder);
+        });
+        showDialog(builder.create());
+    }
+
+    private void showRenameFolderDialog(Context context, FolderData folder) {
+        EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setText(folder.title);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Переименовать папку");
+        builder.setView(input);
+        builder.setPositiveButton("Сохранить", (dialog, which) -> {
+            String title = input.getText() == null ? "" : input.getText().toString().trim();
+            SpherApi.updateChatFolder(sessionToken, folder.id, title, null, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) { loadFolders(); }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось переименовать папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showDeleteFolderDialog(Context context, FolderData folder) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Удалить папку?");
+        builder.setMessage("Чаты останутся в общем списке.");
+        builder.setPositiveButton("Удалить", (dialog, which) -> SpherApi.deleteChatFolder(sessionToken, folder.id, new SpherApi.ActionCallback() {
+            @Override public void onSuccess(String id) {
+                if (activeFolderId.equals(id)) activeFolderId = "";
+                loadFolders();
+            }
+            @Override public void onError(String error) {
+                Toast.makeText(context, error == null ? "Не удалось удалить папку" : error, Toast.LENGTH_LONG).show();
+            }
+        }));
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showChooseFolderForChats(Context context) {
+        if (cachedChats.isEmpty()) {
+            Toast.makeText(context, "Сначала создай чат или группу", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] titles = new CharSequence[chatFolders.size()];
+        for (int i = 0; i < chatFolders.size(); i++) titles[i] = chatFolders.get(i).title;
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Выбери папку");
+        builder.setItems(titles, (dialog, which) -> showChatSelectionDialog(context, chatFolders.get(which)));
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
+    private void showChatSelectionDialog(Context context, FolderData folder) {
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout choices = new LinearLayout(context);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        choices.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+        CheckBox[] checks = new CheckBox[cachedChats.size()];
+        for (int i = 0; i < cachedChats.size(); i++) {
+            SpherChat chat = cachedChats.get(i);
+            CheckBox check = new CheckBox(context);
+            check.setText(chat.getDisplayTitle());
+            check.setTextSize(15);
+            check.setChecked(folder.chatIds.contains(chat.id));
+            checks[i] = check;
+            choices.addView(check, new LinearLayout.LayoutParams(-1, -2));
+        }
+        scroll.addView(choices);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Чаты в папке «" + folder.title + "»");
+        builder.setView(scroll);
+        builder.setPositiveButton("Сохранить", (dialog, which) -> {
+            JSONArray ids = new JSONArray();
+            for (int i = 0; i < cachedChats.size(); i++) if (checks[i].isChecked()) ids.put(cachedChats.get(i).id);
+            SpherApi.updateChatFolder(sessionToken, folder.id, null, ids, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    Toast.makeText(context, "Папка сохранена", Toast.LENGTH_SHORT).show();
+                    loadFolders();
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось сохранить папку" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
+        showDialog(builder.create());
+    }
+
     private void applyFilter() {
         if (adapter == null) return;
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
         visibleChats.clear();
+        FolderData activeFolder = activeFolderId.isEmpty() ? null : findFolder(activeFolderId);
         for (SpherChat chat : cachedChats) {
-            if (q.isEmpty()
+            boolean inFolder = activeFolder == null || activeFolder.chatIds.contains(chat.id);
+            boolean matchesQuery = q.isEmpty()
                     || chat.getDisplayTitle().toLowerCase(Locale.ROOT).contains(q)
-                    || previewOf(chat).toLowerCase(Locale.ROOT).contains(q)) {
-                visibleChats.add(chat);
-            }
+                    || previewOf(chat).toLowerCase(Locale.ROOT).contains(q);
+            if (inFolder && matchesQuery) visibleChats.add(chat);
         }
         adapter.notifyDataSetChanged();
         if (visibleChats.isEmpty()) {
-            emptyView.setText(q.isEmpty() ? "Пока нет чатов.\nНажмите на кнопку внизу, чтобы начать диалог." : "Ничего не найдено");
+            if (activeFolder != null) emptyView.setText("В папке «" + activeFolder.title + "» пока нет чатов.");
+            else emptyView.setText(q.isEmpty() ? "Пока нет чатов.\nНажмите на кнопку внизу, чтобы начать диалог." : "Ничего не найдено");
             emptyView.setVisibility(View.VISIBLE);
         } else {
             emptyView.setVisibility(View.GONE);
@@ -300,12 +549,43 @@ public class SpherChatsActivity extends BaseFragment {
     private void showNewChatDialog(Context context) {
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("Создать");
-        builder.setItems(new CharSequence[]{"Новый чат", "Новая группа", "Новый канал"},
+        builder.setItems(new CharSequence[]{"Новый чат", "Новая группа", "Новый канал", "Вступить по ссылке"},
                 (dialog, which) -> {
                     if (which == 0) showDirectChatDialog(context);
                     else if (which == 1) showCreateMultiChatDialog(context, "group");
                     else if (which == 2) showCreateMultiChatDialog(context, "channel");
+                    else if (which == 3) showJoinChatDialog(context);
                 });
+        showDialog(builder.create());
+    }
+
+    private void showJoinChatDialog(Context context) {
+        EditText inviteInput = new EditText(context);
+        inviteInput.setSingleLine(true);
+        inviteInput.setTextSize(16);
+        inviteInput.setHint("Вставь ссылку-приглашение Spher");
+        inviteInput.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        inviteInput.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Вступить в группу или канал");
+        builder.setView(inviteInput);
+        builder.setPositiveButton("Вступить", (dialog, which) -> {
+            String link = inviteInput.getText() == null ? "" : inviteInput.getText().toString().trim();
+            if (link.isEmpty()) {
+                Toast.makeText(context, "Вставь ссылку-приглашение", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            SpherApi.joinChatByInvite(sessionToken, link, new SpherApi.ActionCallback() {
+                @Override public void onSuccess(String id) {
+                    presentFragment(new SpherChatsActivity(sessionToken, id, "Чат Spher"), true);
+                }
+                @Override public void onError(String error) {
+                    Toast.makeText(context, error == null ? "Не удалось вступить" : error, Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+        builder.setNegativeButton("Отмена", null);
         showDialog(builder.create());
     }
 
@@ -659,6 +939,33 @@ public class SpherChatsActivity extends BaseFragment {
                 fields.addView(descriptionInput, new LinearLayout.LayoutParams(-1, -2));
 
                 boolean canManage = settings.optBoolean("can_manage", false);
+                if (canManage) {
+                    TextView inviteButton = new TextView(context);
+                    inviteButton.setText("Создать ссылку-приглашение");
+                    inviteButton.setTextSize(15);
+                    inviteButton.setTextColor(0xff3390ec);
+                    inviteButton.setPadding(0, AndroidUtilities.dp(14), 0, AndroidUtilities.dp(10));
+                    inviteButton.setOnClickListener(v -> SpherApi.createInviteLink(sessionToken, chatId, new SpherApi.ActionCallback() {
+                        @Override public void onSuccess(String link) {
+                            new AlertDialog.Builder(context)
+                                    .setTitle("Ссылка приглашения")
+                                    .setMessage(link)
+                                    .setPositiveButton("Скопировать", (d, w) -> {
+                                        ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+                                        if (clipboard != null) {
+                                            clipboard.setPrimaryClip(ClipData.newPlainText("Spher invite", link));
+                                            Toast.makeText(context, "Ссылка скопирована", Toast.LENGTH_SHORT).show();
+                                        }
+                                    })
+                                    .setNegativeButton("Закрыть", null)
+                                    .show();
+                        }
+                        @Override public void onError(String error) {
+                            Toast.makeText(context, error == null ? "Не удалось создать ссылку" : error, Toast.LENGTH_LONG).show();
+                        }
+                    }));
+                    fields.addView(inviteButton, new LinearLayout.LayoutParams(-1, -2));
+                }
                 AlertDialog.Builder builder = new AlertDialog.Builder(context);
                 builder.setTitle("Настройки " + ("channel".equals(chatType) ? "канала" : "группы"));
                 builder.setMessage("Участников: " + settings.optInt("member_count", 1));

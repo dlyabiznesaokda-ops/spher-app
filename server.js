@@ -526,9 +526,20 @@ async function ensureSpherSignupBonus(connection, userId, currentBalance) {
         'SELECT stars_balance FROM spher_accounts WHERE user_id = ? LIMIT 1 FOR UPDATE',
         [userId]
     );
-    const balance = accountRows.length
+    let balance = accountRows.length
         ? Math.max(0, Number(accountRows[0].stars_balance || 0))
         : Math.max(0, Number(currentBalance || 0));
+    const [latestLedgerRows] = await connection.query(
+        'SELECT balance_after FROM spher_stars_ledger WHERE user_id = ? ORDER BY id DESC LIMIT 1',
+        [userId]
+    );
+    if (latestLedgerRows.length) {
+        const recordedBalance = Math.max(0, Number(latestLedgerRows[0].balance_after || 0));
+        if (recordedBalance > balance) {
+            balance = recordedBalance;
+            await connection.query('UPDATE spher_accounts SET stars_balance = ? WHERE user_id = ?', [balance, userId]);
+        }
+    }
     const [existing] = await connection.query(
         "SELECT id, amount FROM spher_stars_ledger WHERE user_id = ? AND kind = 'signup_bonus' LIMIT 1 FOR UPDATE",
         [userId]
@@ -911,6 +922,56 @@ async function authAccountFromRequest(req, res) {
     }
     return rows[0];
 }
+
+app.get('/api/auth/sessions', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        const authorization = String(req.get('authorization') || '');
+        const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+        const currentHash = hashSecret(token);
+        const [rows] = await pool.query(
+            'SELECT id, created_at, expires_at, token_hash FROM spher_sessions WHERE user_id = ? AND expires_at > NOW() ORDER BY created_at DESC',
+            [account.user_id]
+        );
+        res.json({
+            success: true,
+            items: rows.map(row => ({
+                id: String(row.id),
+                created_at: row.created_at,
+                expires_at: row.expires_at,
+                is_current: row.token_hash === currentHash
+            }))
+        });
+    } catch (error) {
+        console.error('Spher sessions list error:', error.message);
+        res.status(500).json({ error: 'Не удалось загрузить активные сеансы' });
+    }
+});
+
+app.delete('/api/auth/sessions/:sessionId', async (req, res) => {
+    try {
+        const account = await authAccountFromRequest(req, res);
+        if (!account) return;
+        const sessionId = String(req.params.sessionId || '');
+        if (!/^\d+$/.test(sessionId)) return res.status(400).json({ error: 'Некорректный ID сеанса' });
+        const authorization = String(req.get('authorization') || '');
+        const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
+        const [rows] = await pool.query(
+            'SELECT token_hash FROM spher_sessions WHERE id = ? AND user_id = ? LIMIT 1',
+            [sessionId, account.user_id]
+        );
+        if (!rows.length) return res.status(404).json({ error: 'Сеанс не найден' });
+        if (rows[0].token_hash === hashSecret(token)) {
+            return res.status(400).json({ error: 'Текущий сеанс нельзя завершить отсюда' });
+        }
+        await pool.query('DELETE FROM spher_sessions WHERE id = ? AND user_id = ?', [sessionId, account.user_id]);
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Spher session revoke error:', error.message);
+        res.status(500).json({ error: 'Не удалось завершить сеанс' });
+    }
+});
 
 
 app.get('/api/profile', async (req, res) => {

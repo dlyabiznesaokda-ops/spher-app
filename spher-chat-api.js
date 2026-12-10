@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+
 module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chats (
@@ -27,6 +29,37 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (chat_id, user_id),
             INDEX idx_spher_member_user (user_id)
+        )
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_invites (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            chat_id BIGINT NOT NULL,
+            token_hash CHAR(64) NOT NULL UNIQUE,
+            created_by BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            revoked_at DATETIME NULL,
+            INDEX idx_spher_invite_chat (chat_id)
+        )
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_folders (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT NOT NULL,
+            title VARCHAR(64) NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_spher_user_folder (user_id, title),
+            INDEX idx_spher_folder_user (user_id)
+        )
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_folder_items (
+            folder_id BIGINT NOT NULL,
+            user_id BIGINT NOT NULL,
+            chat_id BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (folder_id, chat_id),
+            INDEX idx_spher_folder_items_user (user_id, folder_id)
         )
     `);
     await pool.query(`
@@ -290,6 +323,239 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         } catch (error) {
             console.error('Spher chat settings update error:', error);
             res.status(500).json({ error: 'Не удалось сохранить настройки чата' });
+        }
+    });
+
+    app.post('/api/chats/:chatId/invite', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const chatId = String(req.params.chatId || '');
+            if (!/^\d+$/.test(chatId)) return res.status(400).json({ error: 'Некорректный ID чата' });
+            const membership = await requireMembership(chatId, user.user_id);
+            if (!membership) return res.status(404).json({ error: 'Чат не найден или нет доступа' });
+            if (!['owner', 'admin'].includes(membership.role)) {
+                return res.status(403).json({ error: 'Создавать ссылки могут только владелец и администраторы' });
+            }
+            const [chats] = await pool.query('SELECT chat_type FROM spher_chats WHERE id = ? LIMIT 1', [chatId]);
+            if (!chats.length || chats[0].chat_type === 'direct') {
+                return res.status(400).json({ error: 'Ссылки доступны только для групп и каналов' });
+            }
+            const token = crypto.randomBytes(24).toString('hex');
+            await pool.query(
+                'INSERT INTO spher_chat_invites (chat_id, token_hash, created_by) VALUES (?,?,?)',
+                [chatId, hashSecret(token), user.user_id]
+            );
+            const baseUrl = String(process.env.SPHER_PUBLIC_URL || 'https://spher-app.onrender.com').replace(/\/+$/, '');
+            res.status(201).json({ success: true, invite_link: baseUrl + '/invite/' + token });
+        } catch (error) {
+            console.error('Spher invite create error:', error);
+            res.status(500).json({ error: 'Не удалось создать ссылку приглашения' });
+        }
+    });
+
+    app.get('/invite/:token', async (req, res) => {
+        try {
+            const token = String(req.params.token || '');
+            if (!/^[a-f0-9]{48}$/.test(token)) return res.status(404).type('html').send('<h1>Приглашение не найдено</h1>');
+            const [rows] = await pool.query(
+                `SELECT c.title, c.chat_type
+                 FROM spher_chat_invites i
+                 JOIN spher_chats c ON c.id = i.chat_id
+                 WHERE i.token_hash = ? AND i.revoked_at IS NULL LIMIT 1`,
+                [hashSecret(token)]
+            );
+            if (!rows.length) return res.status(404).type('html').send('<h1>Приглашение недействительно</h1>');
+            const title = String(rows[0].title || 'Чат Spher').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+            const type = rows[0].chat_type === 'channel' ? 'канал' : 'группа';
+            res.type('html').send(
+                '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+                '<title>Приглашение в Spher</title><body style="font-family:Arial,sans-serif;max-width:560px;margin:48px auto;padding:20px">' +
+                '<h1>Приглашение в Spher</h1><p>Тебя приглашают вступить в ' + type + ' <b>' + title + '</b>.</p>' +
+                '<p>Открой Spher, нажми «+» → «Вступить по ссылке» и вставь эту ссылку:</p>' +
+                '<p><a href="' + 'https://spher-app.onrender.com/invite/' + token + '">Ссылка-приглашение</a></p>' +
+                '<p>Если приложение не установлено, сначала установи Spher.</p></body></html>'
+            );
+        } catch (error) {
+            console.error('Spher invite page error:', error);
+            res.status(500).type('html').send('<h1>Не удалось открыть приглашение</h1>');
+        }
+    });
+
+    app.post('/api/chats/join', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const supplied = String(req.body?.invite_link || req.body?.token || '').trim();
+            const match = supplied.match(/(?:\/invite\/)?([a-f0-9]{48})\/?$/i);
+            if (!match) return res.status(400).json({ error: 'Вставь корректную ссылку-приглашение Spher' });
+            const [invites] = await pool.query(
+                `SELECT c.id, c.title, c.chat_type
+                 FROM spher_chat_invites i
+                 JOIN spher_chats c ON c.id = i.chat_id
+                 WHERE i.token_hash = ? AND i.revoked_at IS NULL LIMIT 1`,
+                [hashSecret(match[1])]
+            );
+            if (!invites.length) return res.status(404).json({ error: 'Ссылка недействительна или отозвана' });
+            await pool.query(
+                "INSERT IGNORE INTO spher_chat_members (chat_id, user_id, role) VALUES (?,?, 'member')",
+                [invites[0].id, user.user_id]
+            );
+            res.json({
+                success: true,
+                chat_id: String(invites[0].id),
+                title: invites[0].title || 'Чат Spher',
+                chat_type: invites[0].chat_type
+            });
+        } catch (error) {
+            console.error('Spher invite join error:', error);
+            res.status(500).json({ error: 'Не удалось вступить в чат' });
+        }
+    });
+
+    app.get('/api/chat-folders', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [folders] = await pool.query(
+                'SELECT id, title FROM spher_chat_folders WHERE user_id = ? ORDER BY id',
+                [user.user_id]
+            );
+            const [items] = await pool.query(
+                'SELECT folder_id, chat_id FROM spher_chat_folder_items WHERE user_id = ?',
+                [user.user_id]
+            );
+            const byFolder = new Map();
+            for (const item of items) {
+                const key = String(item.folder_id);
+                if (!byFolder.has(key)) byFolder.set(key, []);
+                byFolder.get(key).push(String(item.chat_id));
+            }
+            res.json({
+                success: true,
+                items: folders.map(folder => ({
+                    id: String(folder.id),
+                    title: folder.title,
+                    chat_ids: byFolder.get(String(folder.id)) || []
+                }))
+            });
+        } catch (error) {
+            console.error('Spher folders list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить папки чатов' });
+        }
+    });
+
+    app.post('/api/chat-folders', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const title = String(req.body?.title || '').trim().slice(0, 64);
+            if (!title) return res.status(400).json({ error: 'Название папки не может быть пустым' });
+            const [result] = await pool.query(
+                'INSERT INTO spher_chat_folders (user_id, title) VALUES (?,?)',
+                [user.user_id, title]
+            );
+            res.status(201).json({ success: true, id: String(result.insertId), title });
+        } catch (error) {
+            if (error && error.code === 'ER_DUP_ENTRY') {
+                return res.status(409).json({ error: 'Папка с таким названием уже существует' });
+            }
+            console.error('Spher folder create error:', error);
+            res.status(500).json({ error: 'Не удалось создать папку' });
+        }
+    });
+
+    app.put('/api/chat-folders/:folderId', async (req, res) => {
+        const connection = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const folderId = String(req.params.folderId || '');
+            if (!/^\d+$/.test(folderId)) return res.status(400).json({ error: 'Некорректный ID папки' });
+            await connection.beginTransaction();
+            const [folders] = await connection.query(
+                'SELECT id, title FROM spher_chat_folders WHERE id = ? AND user_id = ? LIMIT 1 FOR UPDATE',
+                [folderId, user.user_id]
+            );
+            if (!folders.length) {
+                await connection.rollback();
+                return res.status(404).json({ error: 'Папка не найдена' });
+            }
+            let title = folders[0].title;
+            if (Object.prototype.hasOwnProperty.call(req.body || {}, 'title')) {
+                title = String(req.body.title || '').trim().slice(0, 64);
+                if (!title) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: 'Название папки не может быть пустым' });
+                }
+                await connection.query(
+                    'UPDATE spher_chat_folders SET title = ? WHERE id = ? AND user_id = ?',
+                    [title, folderId, user.user_id]
+                );
+            }
+            if (Array.isArray(req.body?.chat_ids)) {
+                const chatIds = [...new Set(req.body.chat_ids.map(value => String(value || '').trim()))];
+                if (chatIds.length > 200 || chatIds.some(id => !/^\d+$/.test(id))) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: 'Проверь список чатов в папке' });
+                }
+                if (chatIds.length) {
+                    const placeholders = chatIds.map(() => '?').join(',');
+                    const [memberships] = await connection.query(
+                        `SELECT chat_id FROM spher_chat_members WHERE user_id = ? AND chat_id IN (${placeholders})`,
+                        [user.user_id, ...chatIds]
+                    );
+                    if (memberships.length !== chatIds.length) {
+                        await connection.rollback();
+                        return res.status(403).json({ error: 'В папку можно добавлять только свои чаты' });
+                    }
+                }
+                await connection.query(
+                    'DELETE FROM spher_chat_folder_items WHERE folder_id = ? AND user_id = ?',
+                    [folderId, user.user_id]
+                );
+                if (chatIds.length) {
+                    const values = [];
+                    const tuples = chatIds.map(id => {
+                        values.push(folderId, user.user_id, id);
+                        return '(?,?,?)';
+                    }).join(',');
+                    await connection.query(
+                        `INSERT INTO spher_chat_folder_items (folder_id, user_id, chat_id) VALUES ${tuples}`,
+                        values
+                    );
+                }
+            }
+            await connection.commit();
+            res.json({ success: true, id: folderId, title });
+        } catch (error) {
+            await connection.rollback();
+            if (error && error.code === 'ER_DUP_ENTRY') {
+                return res.status(409).json({ error: 'Папка с таким названием уже существует' });
+            }
+            console.error('Spher folder update error:', error);
+            res.status(500).json({ error: 'Не удалось сохранить папку' });
+        } finally {
+            connection.release();
+        }
+    });
+
+    app.delete('/api/chat-folders/:folderId', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const folderId = String(req.params.folderId || '');
+            if (!/^\d+$/.test(folderId)) return res.status(400).json({ error: 'Некорректный ID папки' });
+            await pool.query('DELETE FROM spher_chat_folder_items WHERE folder_id = ? AND user_id = ?', [folderId, user.user_id]);
+            const [result] = await pool.query(
+                'DELETE FROM spher_chat_folders WHERE id = ? AND user_id = ?',
+                [folderId, user.user_id]
+            );
+            if (!result.affectedRows) return res.status(404).json({ error: 'Папка не найдена' });
+            res.json({ success: true });
+        } catch (error) {
+            console.error('Spher folder delete error:', error);
+            res.status(500).json({ error: 'Не удалось удалить папку' });
         }
     });
 

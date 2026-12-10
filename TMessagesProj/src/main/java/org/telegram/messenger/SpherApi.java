@@ -4,6 +4,7 @@ package org.telegram.messenger;
 import android.os.Handler;
 import android.os.Looper;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -310,6 +311,26 @@ public class SpherApi {
         });
     }
 
+    public interface ContactsCallback {
+        void onSuccess(JSONArray contacts);
+        void onError(String error);
+    }
+
+    public static void getSpherContacts(String token, ContactsCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/contacts", "GET", token, null);
+                JSONArray contacts = result.optJSONArray("items");
+                if (contacts == null) contacts = new JSONArray();
+                JSONArray response = contacts;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить контакты Spher" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void addSpherContact(String token, String number, ActionCallback callback) {
         executor.execute(() -> {
             try {
@@ -425,9 +446,120 @@ public class SpherApi {
         return !getSavedSessionToken().trim().isEmpty();
     }
 
+    public interface SessionsCallback {
+        void onSuccess(JSONArray sessions);
+        void onError(String error);
+    }
+
+    public static void getActiveSessions(String token, SessionsCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/auth/sessions", "GET", token, null);
+                JSONArray sessions = result.optJSONArray("items");
+                if (sessions == null) sessions = new JSONArray();
+                JSONArray response = sessions;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить активные сеансы" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public interface ProfileCallback {
         void onSuccess(JSONObject profile);
         void onError(String error);
+    }
+
+    public interface FoldersCallback {
+        void onSuccess(JSONArray folders);
+        void onError(String error);
+    }
+
+    public static void getChatFolders(String token, FoldersCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chat-folders", "GET", token, null);
+                JSONArray folders = result.optJSONArray("items");
+                if (folders == null) folders = new JSONArray();
+                JSONArray response = folders;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить папки" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void createChatFolder(String token, String title, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("title", title == null ? "" : title.trim());
+                JSONObject result = authenticatedRequest("/api/chat-folders", "POST", token, payload);
+                mainHandler.post(() -> callback.onSuccess(result.optString("id", "")));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось создать папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void updateChatFolder(String token, String folderId, String title, JSONArray chatIds, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                if (title != null) payload.put("title", title.trim());
+                if (chatIds != null) payload.put("chat_ids", chatIds);
+                authenticatedRequest("/api/chat-folders/" + folderId, "PUT", token, payload);
+                mainHandler.post(() -> callback.onSuccess(folderId));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void deleteChatFolder(String token, String folderId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                authenticatedRequest("/api/chat-folders/" + folderId, "DELETE", token, null);
+                mainHandler.post(() -> callback.onSuccess(folderId));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось удалить папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void createInviteLink(String token, String chatId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chats/" + chatId + "/invite", "POST", token, new JSONObject());
+                String link = result.optString("invite_link", "");
+                if (link.isEmpty()) throw new Exception("Сервер не вернул ссылку приглашения");
+                mainHandler.post(() -> callback.onSuccess(link));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось создать ссылку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void joinChatByInvite(String token, String inviteLink, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("invite_link", inviteLink == null ? "" : inviteLink.trim());
+                JSONObject result = authenticatedRequest("/api/chats/join", "POST", token, payload);
+                String id = result.optString("chat_id", "");
+                if (id.isEmpty()) throw new Exception("Сервер не вернул ID чата");
+                mainHandler.post(() -> callback.onSuccess(id));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось вступить в чат" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
     }
 
     public static void getChatSettings(String token, String chatId, ProfileCallback callback) {

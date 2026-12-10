@@ -2,7 +2,7 @@ name: Build Spher APK
 # Retry the latest Spher APK after a transient GitHub runner startup failure.
 on:
   push:
-    branches: [spher-native-ui-migration, main]
+    branches: [spher-native-ui-migration, spher-fix-native-account-flow, spher-join-folders, main]
   workflow_dispatch:
 
 concurrency:

@@ -13,11 +13,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SpherApi;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 
@@ -76,6 +78,9 @@ public class SpherProfileActivity extends BaseFragment {
         usernameInput.setInputType(InputType.TYPE_CLASS_TEXT);
         root.addView(usernameInput);
         root.addView(button(context, "Сохранить username", v -> saveUsername()));
+
+        root.addView(section(context, "Безопасность"));
+        root.addView(button(context, "Активные сеансы", v -> showActiveSessions()));
 
         root.addView(section(context, "Мои возможности"));
         root.addView(button(context, "Маркет подарков и NFT", v -> presentFragment(new SpherMarketActivity(token), true)));
@@ -171,6 +176,39 @@ public class SpherProfileActivity extends BaseFragment {
             }
             @Override public void onError(String error) {
                 balanceView.setText("Баланс Stars недоступен");
+            }
+        });
+    }
+
+    private void showActiveSessions() {
+        SpherApi.getActiveSessions(token, new SpherApi.SessionsCallback() {
+            @Override public void onSuccess(JSONArray sessions) {
+                if (sessions == null || sessions.length() == 0) {
+                    Toast.makeText(getParentActivity(), "Активных сеансов нет", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                StringBuilder message = new StringBuilder();
+                for (int i = 0; i < sessions.length(); i++) {
+                    JSONObject item = sessions.optJSONObject(i);
+                    if (item == null) continue;
+                    if (message.length() > 0) message.append("\n\n");
+                    message.append("Сеанс #").append(item.optString("id", "?"));
+                    message.append(item.optBoolean("is_current", false)
+                            ? "\nЭто текущее устройство"
+                            : "\nДругое устройство");
+                    String created = item.optString("created_at", "");
+                    String expires = item.optString("expires_at", "");
+                    if (!created.isEmpty() && !"null".equals(created)) message.append("\nСоздан: ").append(created);
+                    if (!expires.isEmpty() && !"null".equals(expires)) message.append("\nИстекает: ").append(expires);
+                }
+                new AlertDialog.Builder(getParentActivity())
+                        .setTitle("Активные сеансы Spher")
+                        .setMessage(message.toString())
+                        .setPositiveButton("Закрыть", null)
+                        .show();
+            }
+            @Override public void onError(String error) {
+                Toast.makeText(getParentActivity(), error == null ? "Не удалось загрузить сеансы" : error, Toast.LENGTH_LONG).show();
             }
         });
     }
