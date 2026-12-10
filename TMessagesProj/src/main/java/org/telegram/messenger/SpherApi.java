@@ -471,6 +471,67 @@ public class SpherApi {
         void onError(String error);
     }
 
+    public interface FoldersCallback {
+        void onSuccess(JSONArray folders);
+        void onError(String error);
+    }
+
+    public static void getChatFolders(String token, FoldersCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/chat-folders", "GET", token, null);
+                JSONArray folders = result.optJSONArray("items");
+                if (folders == null) folders = new JSONArray();
+                JSONArray response = folders;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить папки" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void createChatFolder(String token, String title, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("title", title == null ? "" : title.trim());
+                JSONObject result = authenticatedRequest("/api/chat-folders", "POST", token, payload);
+                mainHandler.post(() -> callback.onSuccess(result.optString("id", "")));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось создать папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void updateChatFolder(String token, String folderId, String title, JSONArray chatIds, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject payload = new JSONObject();
+                if (title != null) payload.put("title", title.trim());
+                if (chatIds != null) payload.put("chat_ids", chatIds);
+                authenticatedRequest("/api/chat-folders/" + folderId, "PUT", token, payload);
+                mainHandler.post(() -> callback.onSuccess(folderId));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось сохранить папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
+    public static void deleteChatFolder(String token, String folderId, ActionCallback callback) {
+        executor.execute(() -> {
+            try {
+                authenticatedRequest("/api/chat-folders/" + folderId, "DELETE", token, null);
+                mainHandler.post(() -> callback.onSuccess(folderId));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось удалить папку" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public static void createInviteLink(String token, String chatId, ActionCallback callback) {
         executor.execute(() -> {
             try {
