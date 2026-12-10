@@ -514,16 +514,18 @@ public class SpherChatsActivity extends BaseFragment {
         if (adapter == null) return;
         String q = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
         visibleChats.clear();
+        FolderData activeFolder = activeFolderId.isEmpty() ? null : findFolder(activeFolderId);
         for (SpherChat chat : cachedChats) {
-            if (q.isEmpty()
+            boolean inFolder = activeFolder == null || activeFolder.chatIds.contains(chat.id);
+            boolean matchesQuery = q.isEmpty()
                     || chat.getDisplayTitle().toLowerCase(Locale.ROOT).contains(q)
-                    || previewOf(chat).toLowerCase(Locale.ROOT).contains(q)) {
-                visibleChats.add(chat);
-            }
+                    || previewOf(chat).toLowerCase(Locale.ROOT).contains(q);
+            if (inFolder && matchesQuery) visibleChats.add(chat);
         }
         adapter.notifyDataSetChanged();
         if (visibleChats.isEmpty()) {
-            emptyView.setText(q.isEmpty() ? "Пока нет чатов.\nНажмите на кнопку внизу, чтобы начать диалог." : "Ничего не найдено");
+            if (activeFolder != null) emptyView.setText("В папке «" + activeFolder.title + "» пока нет чатов.");
+            else emptyView.setText(q.isEmpty() ? "Пока нет чатов.\nНажмите на кнопку внизу, чтобы начать диалог." : "Ничего не найдено");
             emptyView.setVisibility(View.VISIBLE);
         } else {
             emptyView.setVisibility(View.GONE);
