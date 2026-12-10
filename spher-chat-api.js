@@ -413,6 +413,152 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
         }
     });
 
+    app.get('/api/chat-folders', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const [folders] = await pool.query(
+                'SELECT id, title FROM spher_chat_folders WHERE user_id = ? ORDER BY id',
+                [user.user_id]
+            );
+            const [items] = await pool.query(
+                'SELECT folder_id, chat_id FROM spher_chat_folder_items WHERE user_id = ?',
+                [user.user_id]
+            );
+            const byFolder = new Map();
+            for (const item of items) {
+                const key = String(item.folder_id);
+                if (!byFolder.has(key)) byFolder.set(key, []);
+                byFolder.get(key).push(String(item.chat_id));
+            }
+            res.json({
+                success: true,
+                items: folders.map(folder => ({
+                    id: String(folder.id),
+                    title: folder.title,
+                    chat_ids: byFolder.get(String(folder.id)) || []
+                }))
+            });
+        } catch (error) {
+            console.error('Spher folders list error:', error);
+            res.status(500).json({ error: 'Не удалось загрузить папки чатов' });
+        }
+    });
+
+    app.post('/api/chat-folders', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const title = String(req.body?.title || '').trim().slice(0, 64);
+            if (!title) return res.status(400).json({ error: 'Название папки не может быть пустым' });
+            const [result] = await pool.query(
+                'INSERT INTO spher_chat_folders (user_id, title) VALUES (?,?)',
+                [user.user_id, title]
+            );
+            res.status(201).json({ success: true, id: String(result.insertId), title });
+        } catch (error) {
+            if (error && error.code === 'ER_DUP_ENTRY') {
+                return res.status(409).json({ error: 'Папка с таким названием уже существует' });
+            }
+            console.error('Spher folder create error:', error);
+            res.status(500).json({ error: 'Не удалось создать папку' });
+        }
+    });
+
+    app.put('/api/chat-folders/:folderId', async (req, res) => {
+        const connection = await pool.getConnection();
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const folderId = String(req.params.folderId || '');
+            if (!/^\d+$/.test(folderId)) return res.status(400).json({ error: 'Некорректный ID папки' });
+            await connection.beginTransaction();
+            const [folders] = await connection.query(
+                'SELECT id, title FROM spher_chat_folders WHERE id = ? AND user_id = ? LIMIT 1 FOR UPDATE',
+                [folderId, user.user_id]
+            );
+            if (!folders.length) {
+                await connection.rollback();
+                return res.status(404).json({ error: 'Папка не найдена' });
+            }
+            let title = folders[0].title;
+            if (Object.prototype.hasOwnProperty.call(req.body || {}, 'title')) {
+                title = String(req.body.title || '').trim().slice(0, 64);
+                if (!title) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: 'Название папки не может быть пустым' });
+                }
+                await connection.query(
+                    'UPDATE spher_chat_folders SET title = ? WHERE id = ? AND user_id = ?',
+                    [title, folderId, user.user_id]
+                );
+            }
+            if (Array.isArray(req.body?.chat_ids)) {
+                const chatIds = [...new Set(req.body.chat_ids.map(value => String(value || '').trim()))];
+                if (chatIds.length > 200 || chatIds.some(id => !/^\d+$/.test(id))) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: 'Проверь список чатов в папке' });
+                }
+                if (chatIds.length) {
+                    const placeholders = chatIds.map(() => '?').join(',');
+                    const [memberships] = await connection.query(
+                        `SELECT chat_id FROM spher_chat_members WHERE user_id = ? AND chat_id IN (${placeholders})`,
+                        [user.user_id, ...chatIds]
+                    );
+                    if (memberships.length !== chatIds.length) {
+                        await connection.rollback();
+                        return res.status(403).json({ error: 'В папку можно добавлять только свои чаты' });
+                    }
+                }
+                await connection.query(
+                    'DELETE FROM spher_chat_folder_items WHERE folder_id = ? AND user_id = ?',
+                    [folderId, user.user_id]
+                );
+                if (chatIds.length) {
+                    const values = [];
+                    const tuples = chatIds.map(id => {
+                        values.push(folderId, user.user_id, id);
+                        return '(?,?,?)';
+                    }).join(',');
+                    await connection.query(
+                        `INSERT INTO spher_chat_folder_items (folder_id, user_id, chat_id) VALUES ${tuples}`,
+                        values
+                    );
+                }
+            }
+            await connection.commit();
+            res.json({ success: true, id: folderId, title });
+        } catch (error) {
+            await connection.rollback();
+            if (error && error.code === 'ER_DUP_ENTRY') {
+                return res.status(409).json({ error: 'Папка с таким названием уже существует' });
+            }
+            console.error('Spher folder update error:', error);
+            res.status(500).json({ error: 'Не удалось сохранить папку' });
+        } finally {
+            connection.release();
+        }
+    });
+
+    app.delete('/api/chat-folders/:folderId', async (req, res) => {
+        try {
+            const user = await authenticatedUser(req, res);
+            if (!user) return;
+            const folderId = String(req.params.folderId || '');
+            if (!/^\d+$/.test(folderId)) return res.status(400).json({ error: 'Некорректный ID папки' });
+            await pool.query('DELETE FROM spher_chat_folder_items WHERE folder_id = ? AND user_id = ?', [folderId, user.user_id]);
+            const [result] = await pool.query(
+                'DELETE FROM spher_chat_folders WHERE id = ? AND user_id = ?',
+                [folderId, user.user_id]
+            );
+            if (!result.affectedRows) return res.status(404).json({ error: 'Папка не найдена' });
+            res.json({ success: true });
+        } catch (error) {
+            console.error('Spher folder delete error:', error);
+            res.status(500).json({ error: 'Не удалось удалить папку' });
+        }
+    });
+
     app.get('/api/users/search', async (req, res) => {
         try {
             const user = await authenticatedUser(req, res);
