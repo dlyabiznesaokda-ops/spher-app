@@ -446,6 +446,26 @@ public class SpherApi {
         return !getSavedSessionToken().trim().isEmpty();
     }
 
+    public interface SessionsCallback {
+        void onSuccess(JSONArray sessions);
+        void onError(String error);
+    }
+
+    public static void getActiveSessions(String token, SessionsCallback callback) {
+        executor.execute(() -> {
+            try {
+                JSONObject result = authenticatedRequest("/api/auth/sessions", "GET", token, null);
+                JSONArray sessions = result.optJSONArray("items");
+                if (sessions == null) sessions = new JSONArray();
+                JSONArray response = sessions;
+                mainHandler.post(() -> callback.onSuccess(response));
+            } catch (Exception e) {
+                String message = e.getMessage() == null ? "Не удалось загрузить активные сеансы" : e.getMessage();
+                mainHandler.post(() -> callback.onError(message));
+            }
+        });
+    }
+
     public interface ProfileCallback {
         void onSuccess(JSONObject profile);
         void onError(String error);
