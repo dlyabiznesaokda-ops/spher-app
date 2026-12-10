@@ -31,6 +31,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -40,6 +41,8 @@ import android.widget.Toast;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SpherApi;
@@ -104,6 +107,9 @@ public class SpherChatsActivity extends BaseFragment {
     private TextView emptyView;
     private final ArrayList<SpherChat> cachedChats = new ArrayList<>();
     private final ArrayList<SpherChat> visibleChats = new ArrayList<>();
+    private final ArrayList<FolderData> chatFolders = new ArrayList<>();
+    private LinearLayout folderChips;
+    private String activeFolderId = "";
     private String searchQuery = "";
     private boolean loading;
 
@@ -189,6 +195,14 @@ public class SpherChatsActivity extends BaseFragment {
         root.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         fragmentView = root;
 
+        HorizontalScrollView folderScroll = new HorizontalScrollView(context);
+        folderScroll.setHorizontalScrollBarEnabled(false);
+        folderChips = new LinearLayout(context);
+        folderChips.setOrientation(LinearLayout.HORIZONTAL);
+        folderChips.setGravity(Gravity.CENTER_VERTICAL);
+        folderScroll.addView(folderChips, new HorizontalScrollView.LayoutParams(-2, -1));
+        root.addView(folderScroll, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.TOP | Gravity.LEFT));
+
         listView = new RecyclerListView(context);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setSelectorDrawableColor(Theme.getColor(Theme.key_listSelector));
@@ -200,7 +214,7 @@ public class SpherChatsActivity extends BaseFragment {
             presentFragment(new SpherChatsActivity(sessionToken, chat.id, chat.getDisplayTitle()));
         });
         root.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
+                Gravity.TOP | Gravity.LEFT, 0, 44, 0, 58));
 
         emptyView = new TextView(context);
         emptyView.setGravity(Gravity.CENTER);
@@ -253,6 +267,8 @@ public class SpherChatsActivity extends BaseFragment {
         bottomTabs.addView(profileTab, new LinearLayout.LayoutParams(0, AndroidUtilities.dp(58), 1f));
         root.addView(bottomTabs, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 58, Gravity.BOTTOM));
 
+        buildFolderBar(context);
+        loadFolders();
         loadChats();
     }
 
