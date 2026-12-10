@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+
 module.exports = async function installSpherChatApi(app, pool, hashSecret) {
     await pool.query(`
         CREATE TABLE IF NOT EXISTS spher_chats (
@@ -27,6 +29,17 @@ module.exports = async function installSpherChatApi(app, pool, hashSecret) {
             joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             PRIMARY KEY (chat_id, user_id),
             INDEX idx_spher_member_user (user_id)
+        )
+    `);
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS spher_chat_invites (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            chat_id BIGINT NOT NULL,
+            token_hash CHAR(64) NOT NULL UNIQUE,
+            created_by BIGINT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            revoked_at DATETIME NULL,
+            INDEX idx_spher_invite_chat (chat_id)
         )
     `);
     await pool.query(`
