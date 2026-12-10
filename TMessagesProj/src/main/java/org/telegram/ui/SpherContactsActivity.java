@@ -110,7 +110,7 @@ public class SpherContactsActivity extends BaseFragment {
                     row.setOnClickListener(v -> openChat(number, name));
                     contactsList.addView(row, new LinearLayout.LayoutParams(-1, -2));
                     View divider = new View(getParentActivity());
-                    divider.setBackgroundColor(Theme.getColor(Theme.key_divider));
+                    divider.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
                     contactsList.addView(divider, new LinearLayout.LayoutParams(-1, AndroidUtilities.dp(1)));
                 }
             }
