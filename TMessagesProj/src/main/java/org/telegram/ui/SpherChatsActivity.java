@@ -29,6 +29,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -483,19 +484,27 @@ public class SpherChatsActivity extends BaseFragment {
     }
 
     private void showChatSelectionDialog(Context context, FolderData folder) {
-        String[] titles = new String[cachedChats.size()];
-        boolean[] checked = new boolean[cachedChats.size()];
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout choices = new LinearLayout(context);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        choices.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(8), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+        CheckBox[] checks = new CheckBox[cachedChats.size()];
         for (int i = 0; i < cachedChats.size(); i++) {
             SpherChat chat = cachedChats.get(i);
-            titles[i] = chat.getDisplayTitle();
-            checked[i] = folder.chatIds.contains(chat.id);
+            CheckBox check = new CheckBox(context);
+            check.setText(chat.getDisplayTitle());
+            check.setTextSize(15);
+            check.setChecked(folder.chatIds.contains(chat.id));
+            checks[i] = check;
+            choices.addView(check, new LinearLayout.LayoutParams(-1, -2));
         }
+        scroll.addView(choices);
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
         builder.setTitle("Чаты в папке «" + folder.title + "»");
-        builder.setMultiChoiceItems(titles, checked, (dialog, which, isChecked) -> checked[which] = isChecked);
+        builder.setView(scroll);
         builder.setPositiveButton("Сохранить", (dialog, which) -> {
             JSONArray ids = new JSONArray();
-            for (int i = 0; i < cachedChats.size(); i++) if (checked[i]) ids.put(cachedChats.get(i).id);
+            for (int i = 0; i < cachedChats.size(); i++) if (checks[i].isChecked()) ids.put(cachedChats.get(i).id);
             SpherApi.updateChatFolder(sessionToken, folder.id, null, ids, new SpherApi.ActionCallback() {
                 @Override public void onSuccess(String id) {
                     Toast.makeText(context, "Папка сохранена", Toast.LENGTH_SHORT).show();
