@@ -223,7 +223,7 @@ public class SpherChatsActivity extends BaseFragment {
         emptyView.setPadding(AndroidUtilities.dp(32), 0, AndroidUtilities.dp(32), 0);
         emptyView.setText("Загружаем чаты…");
         root.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT,
-                Gravity.TOP | Gravity.LEFT, 0, 0, 0, 58));
+                Gravity.TOP | Gravity.LEFT, 0, 44, 0, 58));
 
         FragmentFloatingButton fab = new FragmentFloatingButton(context, null);
         fab.setImageResource(R.drawable.filled_fab_compose_32);
